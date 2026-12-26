@@ -128,7 +128,7 @@ async function resolvePublicAddress(hostname: string): Promise<{
     if (addresses.length === 0 || addresses.some(({ address }) => !isPublicAddress(address))) {
       throw new HeaderCheckError("unsafe-target", "The domain resolves to a non-public address.");
     }
-    return addresses[0];
+    return addresses.find((a) => a.family === 4) ?? addresses[0];
   } catch (error) {
     if (error instanceof HeaderCheckError) throw error;
     throw new HeaderCheckError("unreachable", "The domain could not be resolved.");
@@ -146,7 +146,7 @@ function requestHeaders(
       method: "HEAD",
       headers: { "user-agent": "HUNTERX security header check" },
       lookup: (_hostname, _options, callback) => {
-        callback(null, resolvedAddress.address, resolvedAddress.family);
+        if (_options && typeof _options === "object" && _options.all) { (callback as any)(null, [resolvedAddress]); } else { callback(null, resolvedAddress.address, resolvedAddress.family); }
       },
       timeout: REQUEST_TIMEOUT_MS,
     }, (response) => {
