@@ -1,36 +1,35 @@
-# HUNTERX — Closed-Loop AI Cybersecurity & Virtual Patching Platform
+# HUNTERX — Closed-Loop AI Web Security & Virtual Patching
 
-> **Built for Sushma Hacks** | Finding vulnerabilities before attackers do—and deploying real-time virtual patches in seconds.
+> **Built for Sushma Hacks** — Detect web vulnerabilities ethically, validate findings, and deploy real-time WAF virtual patches in seconds.
 
-## Overview
-Small startups and web teams launch applications every day without dedicated security engineers or expensive Web Application Firewalls (WAFs). Even when teams run vulnerability scanners, there is a dangerous gap between **finding a flaw** and **deploying a code fix**—leaving websites exposed to active attacks.
+## Why HUNTERX?
 
-**HUNTERX** solves this by connecting offensive discovery and defensive protection into one **closed-loop AI platform**:
-1. **HUNTER (Ethical AI Vulnerability Scanner):** Verifies website owner authorization, scans web endpoints for common vulnerabilities, translates findings into plain-English remediation guides using **Google Gemini AI**, and generates protective rules.
-2. **GUARDIAN (Real-Time WAF):** Monitors live incoming traffic and enforces HUNTER's generated rules immediately—supporting both **Auto-Block Mode** and human-in-the-loop **Admin Approval Mode**.
+Early-stage teams ship web apps daily without dedicated security engineers or enterprise firewalls. Traditional scanners leave a dangerous window between **discovering a flaw** and **shipping a code fix**. **HUNTERX** closes that gap by uniting offensive scanning and defensive traffic filtering in a single closed-loop command center.
 
-## Key Features
-- **Mandatory Owner Consent:** Requires explicit website owner authorization before executing any security probe.
-- **Automated Flaw Detection:** Probes target routes (`/api/target/login`, `/api/target/search`) for SQL Injection, Reflected XSS, and Missing Security Headers.
-- **Live External Header Check:** With owner authorization, checks a public HTTP(S) domain using a read-only HEAD request and grades CSP, HSTS, X-Frame-Options, and X-Content-Type-Options.
-- **AI Plain-English Fix Reports & `.md` Export:** Uses Google Gemini API (with automatic offline fallback) and exports downloadable audit reports.
-- **Dual WAF Protection Modes:** Switch live between **Auto-Block Mode** (`403 Forbidden`) and **Admin Approval Mode** (`202 Held` with **Approve Block** / **Allow Once** controls).
-- **Inspectable WAF Rules:** GUARDIAN lists each active HUNTER AI rule with its target endpoint and blocked pattern.
-- **Dynamic Security Score & Attack Simulator:** Tracks live security posture (`0–100`) and includes one-click **SQL Injection**, **XSS**, and **Brute-Force** simulation triggers.
+## Architecture Flow
+
+1. **Authorization & Scope Guardrail:** Enforces explicit domain-owner permission before any probe runs.
+2. **HUNTER Vulnerability Scanner:** Audits local application routes for injection and XSS vectors, plus SSRF-safe read-only header grading on public domains.
+3. **Gemini AI Intelligence:** Converts raw technical findings into plain-English risk summaries, remediation steps, and exportable Markdown reports.
+4. **GUARDIAN Real-Time WAF:** Deploys protective regex rules immediately across **Auto-Block** (`403`) and **Admin Approval** (`202` human-in-the-loop) modes, backed by an interactive **Attack Simulator** and live **Security Score**.
 
 ## Tech Stack
-- **Frontend & Backend:** Next.js (App Router), TypeScript, Tailwind CSS
-- **Animations:** GSAP
-- **AI Engine:** Google Gemini API (`gemini-2.5-flash` / `gemini-2.0-flash` with offline fallback)
 
-## Run Locally
+- **Framework:** Next.js (App Router), React, TypeScript
+- **Styling & Motion:** Tailwind CSS, GSAP
+- **AI Reasoning:** Google Gemini API (with resilient offline fallback)
+
+## Quick Start
+
 ```bash
 git clone https://github.com
 cd sushma-hacks
 npm install
 npm run dev
 ```
-Open `http://localhost:3000` in your browser. *(Optional: add `GEMINI_API_KEY=your_key` inside `.env.local` for live AI summaries).*
 
-## Ethical Disclaimer
-HUNTERX is designed strictly for authorized security testing and defensive protection. Never scan or test systems without explicit owner permission.
+Visit `http://localhost:3000`. To enable live AI analysis, add `GEMINI_API_KEY=your_key` inside `.env.local`.
+
+## Ethical Use Notice
+
+HUNTERX is built exclusively for authorized defensive testing. Never probe domains without verifiable owner permission.
