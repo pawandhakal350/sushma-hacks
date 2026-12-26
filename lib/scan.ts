@@ -14,28 +14,77 @@ export type ScanProbes = {
   svgSearch: ProbeResponse;
 };
 
-function isProbeResponse(value: unknown): value is ProbeResponse {
-  if (!value || typeof value !== "object") return false;
-  const response = value as Partial<ProbeResponse>;
-  return (
-    Number.isInteger(response.status) &&
-    typeof response.contentType === "string" &&
-    typeof response.body === "string" &&
-    response.body.length <= 10_000 &&
-    (!response.headers ||
-      (typeof response.headers === "object" &&
-        Object.values(response.headers).every((header) => typeof header === "string")))
-  );
+export function getLiveScanBaseUrl(): string {
+  const configured = process.env.HUNTERX_SCAN_BASE_URL || "http://localhost:3000";
+  const url = new URL(configured);
+  if (
+    (url.protocol !== "http:" && url.protocol !== "https:") ||
+    url.username ||
+    url.password ||
+    url.pathname !== "/" ||
+    url.search ||
+    url.hash
+  ) {
+    throw new TypeError("HUNTERX_SCAN_BASE_URL must be an HTTP(S) origin.");
+  }
+  return url.origin;
 }
 
-export function isScanProbes(value: unknown): value is ScanProbes {
-  if (!value || typeof value !== "object") return false;
-  const probes = value as Partial<ScanProbes>;
-  return (
-    isProbeResponse(probes.login) &&
-    isProbeResponse(probes.scriptSearch) &&
-    isProbeResponse(probes.svgSearch)
+async function probeResponse(response: Response): Promise<ProbeResponse> {
+  const headers: Record<string, string> = {};
+  for (const name of [
+    "x-frame-options",
+    "x-content-type-options",
+    "content-security-policy",
+  ]) {
+    const value = response.headers.get(name);
+    if (value) headers[name] = value;
+  }
+  return {
+    status: response.status,
+    contentType: response.headers.get("content-type") ?? "",
+    headers,
+    body: (await response.text()).slice(0, 10_000),
+  };
+}
+
+export async function collectLiveScanProbes(
+  baseUrl = getLiveScanBaseUrl(),
+): Promise<ScanProbes> {
+  const loginUrl = new URL("/api/target/login", baseUrl);
+  const scriptSearchUrl = new URL(
+    `/api/target/search?q=${encodeURIComponent("<script>alert(1)</script>")}`,
+    baseUrl,
   );
+  const svgSearchUrl = new URL(
+    `/api/target/search?q=${encodeURIComponent("<svg onload=alert(1)>")}`,
+    baseUrl,
+  );
+  const requestOptions = {
+    cache: "no-store" as RequestCache,
+    redirect: "manual" as RequestRedirect,
+    signal: AbortSignal.timeout(5_000),
+  };
+  const [login, scriptSearch, svgSearch] = await Promise.all([
+    fetch(loginUrl, {
+      ...requestOptions,
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ username: "admin' OR '1'='1--", password: "x" }),
+    }),
+    fetch(scriptSearchUrl, requestOptions),
+    fetch(svgSearchUrl, requestOptions),
+  ]);
+  const [loginProbe, scriptSearchProbe, svgSearchProbe] = await Promise.all([
+    probeResponse(login),
+    probeResponse(scriptSearch),
+    probeResponse(svgSearch),
+  ]);
+  return {
+    login: loginProbe,
+    scriptSearch: scriptSearchProbe,
+    svgSearch: svgSearchProbe,
+  };
 }
 
 function finding(

@@ -44,7 +44,6 @@ export async function GET(req: Request) {
       payload: q,
       blocked: !pending,
       status: pending ? "pending" : "blocked",
-      replay: { query: q },
       note: pending
         ? "GUARDIAN held the request for admin approval before it reached the search handler."
         : "GUARDIAN blocked the request before it reached the search handler.",

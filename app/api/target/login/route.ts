@@ -4,6 +4,7 @@ import {
   getLoginRateLimit,
   guardianDecision,
   looksLikeSqli,
+  rememberAllowedOnceLoginReplay,
   recordEvent,
   recordLoginFailure,
 } from "@/lib/store";
@@ -30,17 +31,17 @@ export async function POST(req: Request) {
   const existingEventId = allowedOnce ? approvalEventId ?? undefined : undefined;
   if (decision !== "allow") {
     const pending = decision === "pending";
-    recordEvent({
+    const event = recordEvent({
       kind: looksLikeSqli(payload) ? "sqli" : "bruteforce",
       endpoint: "/api/target/login",
-      payload,
+      payload: "Login credentials redacted",
       blocked: !pending,
       status: pending ? "pending" : "blocked",
-      replay: { username, password },
       note: pending
         ? "GUARDIAN held the request for admin approval before it reached the login handler."
         : "GUARDIAN blocked the request before it reached the login handler.",
     });
+    if (pending) rememberAllowedOnceLoginReplay(event.id, username, password);
     return NextResponse.json(
       {
         ok: false,
@@ -70,7 +71,7 @@ export async function POST(req: Request) {
     recordEvent({
       kind: "sqli",
       endpoint: "/api/target/login",
-      payload,
+      payload: "Login credentials redacted",
       blocked: false,
       note: "The sandbox simulated a SQL injection authentication bypass using fixed demo rows.",
     }, existingEventId);

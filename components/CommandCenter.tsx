@@ -10,7 +10,7 @@ import {
   HEADER_REMEDIATIONS,
 } from "@/lib/external-header-findings";
 import type { V2Config } from "@/lib/v2-config";
-import type { AttackKind, Finding, State } from "@/lib/store";
+import type { AdminSessionMetadata, AttackKind, Finding, State } from "@/lib/store";
 
 gsap.registerPlugin(useGSAP);
 
@@ -77,6 +77,8 @@ const EMPTY: State = {
   allowedOnce: [],
   scans: [],
   rules: [],
+  adminSession: null,
+  loginHistory: [],
 };
 
 export default function CommandCenter() {
@@ -85,8 +87,7 @@ export default function CommandCenter() {
   const [busy, setBusy] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [adminAuthenticated, setAdminAuthenticated] = useState(false);
-  const [adminLoginOpen, setAdminLoginOpen] = useState(false);
-  const [adminAuthBusy, setAdminAuthBusy] = useState(false);
+  const [adminSession, setAdminSession] = useState<AdminSessionMetadata | null>(null);
   const [adminAuthChecking, setAdminAuthChecking] = useState(true);
   const [authorized, setAuthorized] = useState(false);
   const [headerUrl, setHeaderUrl] = useState("");
@@ -118,10 +119,17 @@ export default function CommandCenter() {
     void fetch("/api/admin/session", { cache: "no-store" })
       .then(async (response) => {
         if (!response.ok) throw new Error("Session status request failed.");
-        return (await response.json()) as { authenticated: boolean };
+        return (await response.json()) as {
+          authenticated: boolean;
+          session: AdminSessionMetadata | null;
+        };
       })
-      .then(({ authenticated }) => {
-        if (active) setAdminAuthenticated(authenticated);
+      .then(({ authenticated, session }) => {
+        if (active) {
+          setAdminAuthenticated(authenticated);
+          setAdminSession(session);
+          void refresh();
+        }
       })
       .catch(() => {
         if (active) setToast("Could not verify the administrator session.");
@@ -132,13 +140,12 @@ export default function CommandCenter() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [refresh]);
 
   const post = useCallback(
     async (body: Record<string, unknown>) => {
       if (!adminAuthenticated) {
-        setAdminLoginOpen(true);
-        setToast("Sign in to manage GUARDIAN settings.");
+        window.location.assign("/login");
         return;
       }
 
@@ -151,7 +158,8 @@ export default function CommandCenter() {
       if (!res.ok) {
         if (res.status === 401) {
           setAdminAuthenticated(false);
-          setAdminLoginOpen(true);
+          setAdminSession(null);
+          window.location.assign("/login");
         }
         setToast(data.error ?? "HUNTERX could not update state.");
         return;
@@ -160,37 +168,6 @@ export default function CommandCenter() {
     },
     [adminAuthenticated],
   );
-
-  const signIn = useCallback(async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const form = event.currentTarget;
-    const password = new FormData(form).get("password");
-    if (typeof password !== "string" || password.length === 0) {
-      setToast("Enter the admin password to sign in.");
-      return;
-    }
-    setAdminAuthBusy(true);
-    try {
-      const response = await fetch("/api/admin/session", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ password }),
-      });
-      const data = (await response.json()) as { authenticated?: boolean; error?: string };
-      if (!response.ok) {
-        setToast(data.error ?? "Admin sign-in failed.");
-        return;
-      }
-      setAdminAuthenticated(data.authenticated === true);
-      setAdminLoginOpen(false);
-      form.reset();
-      setToast("Signed in. The session expires after eight hours.");
-    } catch {
-      setToast("Could not complete admin sign-in. Please try again.");
-    } finally {
-      setAdminAuthBusy(false);
-    }
-  }, []);
 
   const signOut = useCallback(async () => {
     try {
@@ -201,11 +178,13 @@ export default function CommandCenter() {
         return;
       }
       setAdminAuthenticated(false);
+      setAdminSession(null);
+      await refresh();
       setToast("Signed out.");
     } catch {
       setToast("Could not end the admin session. Please try again.");
     }
-  }, []);
+  }, [refresh]);
 
   useGSAP(
     () => {
@@ -400,52 +379,7 @@ export default function CommandCenter() {
         setToast("Allow both built-in target routes in the Permission Passport before scanning.");
         return;
       }
-      const login = await fetch("/api/target/login", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ username: "admin' OR '1'='1--", password: "x" }),
-        cache: "no-store",
-      });
-      const collectSearch = async (query: string) => {
-        const response = await fetch(`/api/target/search?q=${encodeURIComponent(query)}`, {
-          cache: "no-store",
-        });
-        return {
-          status: response.status,
-          contentType: response.headers.get("content-type") ?? "",
-          headers: Object.fromEntries(
-            ["x-frame-options", "x-content-type-options", "content-security-policy"].flatMap((name) => {
-              const value = response.headers.get(name);
-              return value ? [[name, value]] : [];
-            }),
-          ),
-          body: await response.text(),
-        };
-      };
-      const loginHeaders = Object.fromEntries(
-        ["x-frame-options", "x-content-type-options", "content-security-policy"].flatMap((name) => {
-          const value = login.headers.get(name);
-          return value ? [[name, value]] : [];
-        }),
-      );
-      const [loginBody, scriptSearch, svgSearch] = await Promise.all([
-        login.text(),
-        collectSearch("<script>alert(1)</script>"),
-        collectSearch("<svg onload=alert(1)>"),
-      ]);
-      await post({
-        action: "scan",
-        probes: {
-          login: {
-            status: login.status,
-            contentType: login.headers.get("content-type") ?? "",
-            headers: loginHeaders,
-            body: loginBody,
-          },
-          scriptSearch,
-          svgSearch,
-        },
-      });
+      await post({ action: "scan" });
     } catch {
       setToast("HUNTER could not complete its live probes. Check the app connection and try again.");
     } finally {
@@ -591,17 +525,16 @@ export default function CommandCenter() {
               Settings
             </Link>
             {adminAuthenticated ? (
-              <button className="btn" onClick={signOut}>Sign out</button>
+              <div className="flex items-center gap-2 rounded-full border border-[var(--line)] bg-[var(--panel)] px-2 py-1">
+                <span className="max-w-40 truncate px-1 text-xs text-[var(--muted)]">
+                  Signed in: {adminSession?.operatorName ?? "Administrator"}
+                </span>
+                <button className="btn" onClick={signOut}>Sign out</button>
+              </div>
             ) : (
-              <button
-                className="btn"
-                onClick={() => setAdminLoginOpen((open) => !open)}
-                aria-controls="admin-sign-in"
-                aria-expanded={adminLoginOpen}
-                disabled={adminAuthChecking}
-              >
+              <Link className="btn" href="/login">
                 {adminAuthChecking ? "Checking session…" : "Admin sign in"}
-              </button>
+              </Link>
             )}
             <div className="text-right leading-tight">
               <div className="text-[11px] text-[var(--muted)]">Security Score</div>
@@ -638,48 +571,6 @@ export default function CommandCenter() {
           </div>
         </div>
       </header>
-
-      {adminLoginOpen && (
-        <section
-          id="admin-sign-in"
-          className="mx-auto max-w-6xl px-5 pt-4"
-          aria-labelledby="admin-sign-in-title"
-        >
-          <div className="rounded-xl border border-[var(--line)] bg-white p-4 shadow-sm">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h2 id="admin-sign-in-title" className="text-sm font-semibold">Admin sign in</h2>
-                <p className="mt-1 text-xs text-[var(--muted)]">
-                  Your password is exchanged for a short-lived, HttpOnly session and is not saved in browser storage.
-                </p>
-              </div>
-              <button
-                type="button"
-                className="btn"
-                onClick={() => setAdminLoginOpen(false)}
-                aria-label="Close admin sign-in form"
-              >
-                Close
-              </button>
-            </div>
-            <form onSubmit={signIn} className="mt-3 flex flex-col gap-2 sm:flex-row">
-              <label className="sr-only" htmlFor="admin-sign-in-password">Admin password</label>
-              <input
-                id="admin-sign-in-password"
-                name="password"
-                type="password"
-                autoComplete="current-password"
-                required
-                className="min-w-0 flex-1 rounded-full border border-[var(--line)] bg-white px-4 py-2.5 text-sm text-[var(--text)] placeholder:text-[var(--muted)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
-                placeholder="Admin password"
-              />
-              <button className="btn btn-primary shrink-0" type="submit" disabled={adminAuthBusy}>
-                {adminAuthBusy ? "Signing in…" : "Sign in"}
-              </button>
-            </form>
-          </div>
-        </section>
-      )}
 
       <main className="mx-auto max-w-6xl px-5 py-6">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">

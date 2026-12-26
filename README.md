@@ -29,7 +29,7 @@ cp .env.example .env.local
 npm run dev
 ```
 
-Visit `http://localhost:3000`. To enable live AI analysis, add your Gemini API key to `.env.local`. Sign in from the dashboard to manage GUARDIAN settings; the password is exchanged for an eight-hour HttpOnly session cookie and is not stored in browser storage. Local development defaults to `hunterx-admin`. Set `HUNTERX_ADMIN_PASSWORD` to a unique strong value before exposing the app or deploying it; production rejects the development default.
+Visit `http://localhost:3000`. To enable live AI analysis, add your Gemini API key to `.env.local`. Admin sign-in is available at `/login`; the password is exchanged for an HttpOnly session cookie and is not stored in browser storage. Target login credentials are not persisted or sent to Gemini. Sessions last eight hours by default, or seven days when “Keep me signed in” is selected. Session metadata and recent successful sign-ins are stored in `data/hunterx-state.json` and shown in Settings. Local development defaults to `hunterx-admin` when `HUNTERX_ADMIN_PASSWORD` is empty or unset. Set a unique strong value before exposing the app or deploying it; production rejects the development default. Live scan probes originate from the server at `HUNTERX_SCAN_BASE_URL`, which defaults to `http://localhost:3000`.
 
 ## Ethical Use Notice
 

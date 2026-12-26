@@ -14,7 +14,6 @@ export type AttackEvent = {
   status: "pending" | "blocked" | "passed";
   at: number;
   note: string;
-  replay?: { username: string; password: string } | { query: string };
   ai?: string;
 };
 
@@ -52,6 +51,14 @@ export type ScanInsight = {
   source: "gemini" | "static";
 };
 
+export type AdminSessionMetadata = {
+  sessionId: string;
+  operatorName: string;
+  signedInAt: number;
+  expiresAt: number;
+  rememberMe: boolean;
+};
+
 export type State = {
   score: number;
   events: AttackEvent[];
@@ -62,18 +69,31 @@ export type State = {
   allowedOnce: string[];
   scans: ScanRecord[];
   rules: string[];
+  adminSession: AdminSessionMetadata | null;
+  loginHistory: AdminSessionMetadata[];
   insight?: ScanInsight;
 };
 
 const LOGIN_FAILURE_LIMIT = 5;
 const LOGIN_FAILURE_WINDOW_MS = 30_000;
+const ADMIN_LOGIN_FAILURE_LIMIT = 10;
+const ADMIN_LOGIN_FAILURE_WINDOW_MS = 60_000;
+const ADMIN_GLOBAL_LOGIN_FAILURE_LIMIT = 50;
+const MAX_ADMIN_LOGIN_HISTORY = 20;
 const MAX_LOGIN_RATE_LIMIT_CLIENTS = 10_000;
+const LOGIN_CREDENTIALS_REDACTED = "Login credentials redacted";
+type LoginReplay = { username: string; password: string; payload: string };
 const g = globalThis as unknown as {
   __hunterx?: State;
   __hunterxLoginFailures?: Map<string, number[]>;
   __hunterxLoginFailureCleanupAt?: number;
+  __hunterxAdminLoginFailures?: Map<string, number[]>;
+  __hunterxAdminLoginFailureCleanupAt?: number;
+  __hunterxAdminGlobalLoginFailures?: number[];
+  __hunterxAllowedOnceLoginReplay?: Map<string, LoginReplay>;
 };
 const stateFile = join(process.cwd(), "data", "hunterx-state.json");
+let loadedStateWasSanitized = false;
 
 function loginFailures(): Map<string, number[]> {
   return (g.__hunterxLoginFailures ??= new Map());
@@ -132,9 +152,111 @@ export function recordLoginFailure(clientId: string, now = Date.now()): number {
   return recent.length;
 }
 
+function adminLoginFailures(): Map<string, number[]> {
+  return (g.__hunterxAdminLoginFailures ??= new Map());
+}
+
+function adminGlobalLoginFailures(): number[] {
+  return (g.__hunterxAdminGlobalLoginFailures ??= []);
+}
+
+function allowedOnceLoginReplay(): Map<string, LoginReplay> {
+  return (g.__hunterxAllowedOnceLoginReplay ??= new Map());
+}
+
+function pruneAdminLoginFailures(now: number): void {
+  if (now - (g.__hunterxAdminLoginFailureCleanupAt ?? 0) < ADMIN_LOGIN_FAILURE_WINDOW_MS) {
+    return;
+  }
+  const failures = adminLoginFailures();
+  for (const [clientId, timestamps] of failures) {
+    const recent = timestamps.filter((timestamp) => timestamp > now - ADMIN_LOGIN_FAILURE_WINDOW_MS);
+    if (recent.length === 0) failures.delete(clientId);
+    else if (recent.length !== timestamps.length) failures.set(clientId, recent);
+  }
+  g.__hunterxAdminLoginFailureCleanupAt = now;
+}
+
+export function getAdminLoginRateLimit(clientId: string, now = Date.now()) {
+  pruneAdminLoginFailures(now);
+  const failures = adminLoginFailures();
+  if (!failures.has(clientId) && failures.size >= MAX_LOGIN_RATE_LIMIT_CLIENTS) {
+    return {
+      limited: true,
+      retryAfterSeconds: Math.ceil(ADMIN_LOGIN_FAILURE_WINDOW_MS / 1000),
+      failedAttempts: ADMIN_LOGIN_FAILURE_LIMIT,
+    };
+  }
+  const recent = (failures.get(clientId) ?? []).filter(
+    (timestamp) => timestamp > now - ADMIN_LOGIN_FAILURE_WINDOW_MS,
+  );
+  if (recent.length === 0) failures.delete(clientId);
+  else failures.set(clientId, recent);
+
+  const limited = recent.length >= ADMIN_LOGIN_FAILURE_LIMIT;
+  return {
+    limited,
+    retryAfterSeconds: limited
+      ? Math.max(1, Math.ceil((recent[0] + ADMIN_LOGIN_FAILURE_WINDOW_MS - now) / 1000))
+      : 0,
+    failedAttempts: recent.length,
+  };
+}
+
+export function recordAdminLoginFailure(clientId: string, now = Date.now()): number {
+  pruneAdminLoginFailures(now);
+  const failures = adminLoginFailures();
+  if (!failures.has(clientId) && failures.size >= MAX_LOGIN_RATE_LIMIT_CLIENTS) {
+    return ADMIN_LOGIN_FAILURE_LIMIT;
+  }
+  const recent = (failures.get(clientId) ?? []).filter(
+    (timestamp) => timestamp > now - ADMIN_LOGIN_FAILURE_WINDOW_MS,
+  );
+  recent.push(now);
+  failures.set(clientId, recent);
+  return recent.length;
+}
+
+export function getAdminGlobalLoginRateLimit(now = Date.now()) {
+  const recent = adminGlobalLoginFailures().filter(
+    (timestamp) => timestamp > now - ADMIN_LOGIN_FAILURE_WINDOW_MS,
+  );
+  if (recent.length === 0) g.__hunterxAdminGlobalLoginFailures = [];
+  else g.__hunterxAdminGlobalLoginFailures = recent;
+
+  const limited = recent.length >= ADMIN_GLOBAL_LOGIN_FAILURE_LIMIT;
+  return {
+    limited,
+    retryAfterSeconds: limited
+      ? Math.max(1, Math.ceil((recent[0] + ADMIN_LOGIN_FAILURE_WINDOW_MS - now) / 1000))
+      : 0,
+    failedAttempts: recent.length,
+  };
+}
+
+export function recordAdminGlobalLoginFailure(now = Date.now()): number {
+  const failures = adminGlobalLoginFailures().filter(
+    (timestamp) => timestamp > now - ADMIN_LOGIN_FAILURE_WINDOW_MS,
+  );
+  failures.push(now);
+  g.__hunterxAdminGlobalLoginFailures = failures;
+  return failures.length;
+}
+
+export function clearAdminLoginFailures(clientId?: string): void {
+  if (clientId) {
+    g.__hunterxAdminLoginFailures?.delete(clientId);
+  } else {
+    g.__hunterxAdminLoginFailures?.clear();
+    g.__hunterxAdminGlobalLoginFailures = [];
+  }
+}
+
 function clearLoginRateLimits(): void {
   g.__hunterxLoginFailures?.clear();
   g.__hunterxLoginFailureCleanupAt = undefined;
+  clearAdminLoginFailures();
+  g.__hunterxAdminLoginFailureCleanupAt = undefined;
 }
 
 function createInitialState(): State {
@@ -148,7 +270,22 @@ function createInitialState(): State {
     allowedOnce: [],
     scans: [],
     rules: [],
+    adminSession: null,
+    loginHistory: [],
   };
+}
+
+function isAdminSessionMetadata(value: unknown): value is AdminSessionMetadata {
+  if (!value || typeof value !== "object") return false;
+  const session = value as Partial<AdminSessionMetadata>;
+  return (
+    typeof session.sessionId === "string" &&
+    typeof session.operatorName === "string" &&
+    session.operatorName.length > 0 &&
+    Number.isSafeInteger(session.signedInAt) &&
+    Number.isSafeInteger(session.expiresAt) &&
+    typeof session.rememberMe === "boolean"
+  );
 }
 
 function normalizeEncodedPayload(value: string): string {
@@ -176,7 +313,45 @@ function loadState(): State | null {
     ) {
       throw new Error("Persisted HUNTERX state has an invalid shape.");
     }
-    return { ...createInitialState(), ...parsed };
+    const events = parsed.events.map((event) => {
+      const restored = { ...event } as AttackEvent & {
+        replay?: unknown;
+        password?: unknown;
+      };
+      let redactAi = false;
+      if (restored.endpoint === "/api/target/login") {
+        if (restored.payload !== LOGIN_CREDENTIALS_REDACTED) {
+          restored.payload = LOGIN_CREDENTIALS_REDACTED;
+          redactAi = true;
+          loadedStateWasSanitized = true;
+        }
+      }
+      if (restored.replay !== undefined) {
+        delete restored.replay;
+        loadedStateWasSanitized = true;
+        if (restored.endpoint === "/api/target/login") redactAi = true;
+      }
+      if ("password" in restored) {
+        delete restored.password;
+        loadedStateWasSanitized = true;
+        redactAi = true;
+      }
+      if (redactAi && restored.ai !== undefined) {
+        delete restored.ai;
+        loadedStateWasSanitized = true;
+      }
+      return restored;
+    });
+    const loginHistory = Array.isArray(parsed.loginHistory)
+      ? parsed.loginHistory.filter(isAdminSessionMetadata).slice(0, MAX_ADMIN_LOGIN_HISTORY)
+      : [];
+    return {
+      ...createInitialState(),
+      ...parsed,
+      events,
+      adminSession: isAdminSessionMetadata(parsed.adminSession) ? parsed.adminSession : null,
+      loginHistory,
+    };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
     console.error("Could not load persisted HUNTERX state; using fresh in-memory state.", error);
@@ -196,21 +371,33 @@ export function persistState(): void {
     } catch (cleanupError) {
       console.error("Could not clean up temporary HUNTERX state file.", cleanupError);
     }
-    console.error("Could not persist HUNTERX state; continuing with in-memory state.", error);
+    console.error("Could not persist HUNTERX state.", error);
+    throw error;
   }
 }
 
 export function getState(): State {
   if (!g.__hunterx) {
     g.__hunterx = loadState() ?? createInitialState();
+    if (loadedStateWasSanitized) {
+      loadedStateWasSanitized = false;
+      persistState();
+    }
   }
   const s = g.__hunterx;
   s.pendingApprovals ??= [];
   s.allowedOnce ??= [];
+  s.adminSession ??= null;
+  s.loginHistory ??= [];
   for (const event of s.events) {
     event.status ??= event.blocked ? "blocked" : "passed";
   }
   return s;
+}
+
+export function getAdminVisibleState(authenticated: boolean): State {
+  const state = getState();
+  return authenticated ? state : { ...state, events: [], pendingApprovals: [] };
 }
 
 export function adjustScore(delta: number) {
@@ -220,10 +407,46 @@ export function adjustScore(delta: number) {
 }
 
 export function resetState(): State {
-  g.__hunterx = createInitialState();
+  const current = getState();
+  g.__hunterx = {
+    ...createInitialState(),
+    adminSession: current.adminSession,
+    loginHistory: current.loginHistory,
+  };
   clearLoginRateLimits();
+  g.__hunterxAllowedOnceLoginReplay?.clear();
   persistState();
   return g.__hunterx;
+}
+
+export function getAdminSession(now = Date.now()): AdminSessionMetadata | null {
+  const session = getState().adminSession;
+  return session && session.expiresAt > now ? session : null;
+}
+
+export function getAdminLoginHistory(): AdminSessionMetadata[] {
+  return getState().loginHistory;
+}
+
+export function recordAdminLogin(session: AdminSessionMetadata): void {
+  if (!isAdminSessionMetadata(session) || session.expiresAt <= session.signedInAt) {
+    throw new TypeError("Admin session metadata is invalid.");
+  }
+  const state = getState();
+  state.adminSession = { ...session };
+  state.loginHistory.unshift({ ...session });
+  state.loginHistory = state.loginHistory.slice(0, MAX_ADMIN_LOGIN_HISTORY);
+  persistState();
+}
+
+export function clearAdminSession(sessionId?: string): boolean {
+  const state = getState();
+  if (!state.adminSession || (sessionId && state.adminSession.sessionId !== sessionId)) {
+    return false;
+  }
+  state.adminSession = null;
+  persistState();
+  return true;
 }
 
 export function recordEvent(
@@ -250,6 +473,9 @@ export function recordEvent(
   s.events.unshift(full);
   s.events = s.events.slice(0, 60);
   const retainedEventIds = new Set(s.events.map((item) => item.id));
+  for (const eventId of allowedOnceLoginReplay().keys()) {
+    if (!retainedEventIds.has(eventId)) allowedOnceLoginReplay().delete(eventId);
+  }
   s.pendingApprovals = s.pendingApprovals.filter((approval) =>
     retainedEventIds.has(approval.eventId),
   );
@@ -279,6 +505,7 @@ export function resolvePendingApproval(
   }
 
   s.pendingApprovals = s.pendingApprovals.filter((approval) => approval.eventId !== eventId);
+  allowedOnceLoginReplay().delete(eventId);
   event.status = status;
   event.blocked = status === "blocked";
   event.note =
@@ -305,15 +532,44 @@ export function authorizePendingApproval(eventId: string): boolean {
   return true;
 }
 
+export function rememberAllowedOnceLoginReplay(
+  eventId: string,
+  username: string,
+  password: string,
+): void {
+  allowedOnceLoginReplay().set(eventId, {
+    username,
+    password,
+    payload: `${username} ${password}`.trim(),
+  });
+}
+
+export function getAllowedOnceLoginReplay(
+  eventId: string,
+): { username: string; password: string } | null {
+  const event = getState().events.find((item) => item.id === eventId);
+  const replay = allowedOnceLoginReplay().get(eventId);
+  if (!event || event.endpoint !== "/api/target/login" || event.status !== "pending" || !replay) {
+    return null;
+  }
+  return { username: replay.username, password: replay.password };
+}
+
 export function consumeAllowedOnce(eventId: string, endpoint: string, payload: string): boolean {
   const s = getState();
   const event = s.events.find((item) => item.id === eventId);
   if (
     !s.allowedOnce.includes(eventId) ||
     !event ||
-    event.endpoint !== endpoint ||
-    event.payload !== payload
+    event.endpoint !== endpoint
   ) {
+    return false;
+  }
+  if (endpoint === "/api/target/login") {
+    const replay = allowedOnceLoginReplay().get(eventId);
+    if (!replay || replay.payload !== payload) return false;
+    allowedOnceLoginReplay().delete(eventId);
+  } else if (event.payload !== payload) {
     return false;
   }
   s.allowedOnce = s.allowedOnce.filter((id) => id !== eventId);
@@ -341,7 +597,7 @@ export function looksLikeSqli(value: string): boolean {
   const normalized = normalizeEncodedPayload(value);
   return (
     /\/\*|\*\//i.test(normalized) ||
-    /--/i.test(normalized) ||
+    /(?:'|")--/i.test(normalized) ||
     /'\s*or\s*'?\s*\d+'?\s*=\s*'?\s*\d+/i.test(normalized) ||
     /'\s*or\s*'[^']*'\s*=\s*'[^']*'/i.test(normalized) ||
     /union\s+select/i.test(normalized) ||

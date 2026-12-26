@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import type { AdminSessionMetadata } from "@/lib/store";
 import type { V2Config } from "@/lib/v2-config";
 
 const ROUTES = ["/api/target/login", "/api/target/search"] as const;
@@ -74,6 +75,8 @@ function SettingsCard({
 export default function SettingsPage() {
   const [config, setConfig] = useState<V2Config | null>(null);
   const [authenticated, setAuthenticated] = useState(false);
+  const [session, setSession] = useState<AdminSessionMetadata | null>(null);
+  const [loginHistory, setLoginHistory] = useState<AdminSessionMetadata[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -91,10 +94,16 @@ export default function SettingsPage() {
       if (!sessionResponse.ok) throw new Error("Could not verify the administrator session.");
       const [settings, session] = await Promise.all([
         settingsResponse.json() as Promise<V2Config>,
-        sessionResponse.json() as Promise<{ authenticated: boolean }>,
+        sessionResponse.json() as Promise<{
+          authenticated: boolean;
+          session: AdminSessionMetadata | null;
+          loginHistory: AdminSessionMetadata[];
+        }>,
       ]);
       setConfig(settings);
       setAuthenticated(session.authenticated);
+      setSession(session.session);
+      setLoginHistory(session.loginHistory);
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : "Settings could not be loaded.");
     } finally {
@@ -106,37 +115,6 @@ export default function SettingsPage() {
     void loadSettings();
   }, [loadSettings]);
 
-  async function signIn(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = event.currentTarget;
-    const password = new FormData(form).get("password");
-    if (typeof password !== "string" || password.length === 0) {
-      setError("Enter the administrator password to unlock settings.");
-      return;
-    }
-
-    setSaving(true);
-    setError(null);
-    try {
-      const response = await fetch("/api/admin/session", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ password }),
-      });
-      const result = (await response.json()) as { authenticated?: boolean; error?: string };
-      if (!response.ok || !result.authenticated) {
-        throw new Error(result.error ?? "Administrator sign-in failed.");
-      }
-      setAuthenticated(true);
-      form.reset();
-      setNotice("Settings unlocked for this administrator session.");
-    } catch (signInError) {
-      setError(signInError instanceof Error ? signInError.message : "Sign-in failed.");
-    } finally {
-      setSaving(false);
-    }
-  }
-
   async function signOut() {
     setSaving(true);
     setError(null);
@@ -145,6 +123,8 @@ export default function SettingsPage() {
       const result = (await response.json()) as { error?: string };
       if (!response.ok) throw new Error(result.error ?? "Could not end the administrator session.");
       setAuthenticated(false);
+      setSession(null);
+      setLoginHistory([]);
       setNotice("Administrator session ended.");
     } catch (signOutError) {
       setError(signOutError instanceof Error ? signOutError.message : "Sign-out failed.");
@@ -184,7 +164,11 @@ export default function SettingsPage() {
       });
       const result = (await response.json()) as V2Config & { error?: string };
       if (!response.ok) {
-        if (response.status === 401) setAuthenticated(false);
+        if (response.status === 401) {
+          setAuthenticated(false);
+          setSession(null);
+          setLoginHistory([]);
+        }
         throw new Error(result.error ?? "HUNTERX could not save these settings.");
       }
       setConfig(result);
@@ -225,7 +209,11 @@ export default function SettingsPage() {
       });
       const result = (await response.json()) as { config?: V2Config; error?: string };
       if (!response.ok) {
-        if (response.status === 401) setAuthenticated(false);
+        if (response.status === 401) {
+          setAuthenticated(false);
+          setSession(null);
+          setLoginHistory([]);
+        }
         throw new Error(result.error ?? "The requested settings action failed.");
       }
       if (result.config) setConfig(result.config);
@@ -322,6 +310,70 @@ export default function SettingsPage() {
           </p>
         )}
 
+        {authenticated && session && (
+          <section className="panel mt-6 p-5 sm:p-6" aria-labelledby="admin-audit-heading">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div>
+                <h2 id="admin-audit-heading" className="text-lg font-semibold tracking-tight text-[var(--text)]">
+                  Administrator session
+                </h2>
+                <p className="mt-1 text-sm leading-6 text-[var(--muted)]">
+                  Persisted local session details and recent sign-in audit history.
+                </p>
+              </div>
+              <span className="rounded-full border border-[#a7f3d0] bg-[#ecfdf5] px-3 py-1.5 text-xs font-medium text-[#065f46]">
+                Active
+              </span>
+            </div>
+            <dl className="mt-5 grid gap-4 border-y border-[var(--line)] py-4 text-sm sm:grid-cols-3">
+              <div>
+                <dt className="text-xs text-[var(--muted)]">Operator</dt>
+                <dd className="mt-1 font-medium text-[var(--text)]">{session.operatorName}</dd>
+              </div>
+              <div>
+                <dt className="text-xs text-[var(--muted)]">Signed in</dt>
+                <dd className="mt-1 font-medium text-[var(--text)]">
+                  <time dateTime={new Date(session.signedInAt).toISOString()}>
+                    {new Date(session.signedInAt).toLocaleString()}
+                  </time>
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs text-[var(--muted)]">Expires</dt>
+                <dd className="mt-1 font-medium text-[var(--text)]">
+                  <time dateTime={new Date(session.expiresAt).toISOString()}>
+                    {new Date(session.expiresAt).toLocaleString()}
+                  </time>
+                </dd>
+              </div>
+            </dl>
+            <div className="mt-5">
+              <h3 className="text-sm font-semibold text-[var(--text)]">Recent sign-ins</h3>
+              {loginHistory.length === 0 ? (
+                <p className="mt-2 text-sm text-[var(--muted)]">No sign-in history is available.</p>
+              ) : (
+                <ul className="mt-3 divide-y divide-[var(--line)]">
+                  {loginHistory.map((entry) => (
+                    <li
+                      key={entry.sessionId}
+                      className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm"
+                    >
+                      <span className="font-medium text-[var(--text)]">{entry.operatorName}</span>
+                      <span className="text-xs text-[var(--muted)]">
+                        <time dateTime={new Date(entry.signedInAt).toISOString()}>
+                          {new Date(entry.signedInAt).toLocaleString()}
+                        </time>
+                        <span className="mx-1.5" aria-hidden="true">·</span>
+                        {entry.rememberMe ? "7-day session" : "8-hour session"}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </section>
+        )}
+
         {!authenticated && config && (
           <section className="panel mt-6 grid gap-5 p-5 sm:grid-cols-[1fr_auto] sm:items-center sm:p-6" aria-labelledby="admin-access-heading">
             <div>
@@ -332,15 +384,9 @@ export default function SettingsPage() {
                 Settings are visible, but changes and local data actions require the existing secure admin session.
               </p>
             </div>
-            <form onSubmit={signIn} className="flex flex-wrap items-end gap-2">
-              <label className="min-w-48 flex-1 text-xs font-medium text-[var(--text)]">
-                Admin password
-                <input className={FIELD_CLASS} type="password" name="password" autoComplete="current-password" disabled={saving} />
-              </label>
-              <button className="btn btn-primary" type="submit" disabled={saving}>
-                {saving ? "Signing in…" : "Admin sign in"}
-              </button>
-            </form>
+            <Link href="/login?next=%2Fsettings" className="btn btn-primary">
+              Admin sign in
+            </Link>
           </section>
         )}
 

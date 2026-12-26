@@ -2,21 +2,37 @@ import { NextResponse } from "next/server";
 import {
   adjustScore,
   authorizePendingApproval,
+  getAdminSession,
+  getAdminVisibleState,
   getState,
+  getAllowedOnceLoginReplay,
   persistState,
   resetState,
   resolvePendingApproval,
 } from "@/lib/store";
 import { explainEvent, explainScan } from "@/lib/ai";
-import { requireAdminSession } from "@/lib/admin-auth";
-import { findingsFromProbes, isScanProbes } from "@/lib/scan";
+import {
+  getAdminSessionToken,
+  getAdminSessionTokenClaims,
+  requireAdminSession,
+} from "@/lib/admin-auth";
+import { collectLiveScanProbes, findingsFromProbes, getLiveScanBaseUrl } from "@/lib/scan";
 import { passesBenignTrafficDryRun } from "@/lib/waf-rules.mjs";
 import { getV2Config, setRollbackSnapshot, updateV2Config } from "@/lib/v2-config";
 import { POST as handleLogin } from "../target/login/route";
 import { GET as handleSearch } from "../target/search/route";
 
-export async function GET() {
-  return NextResponse.json(getState());
+export async function GET(request: Request) {
+  const claims = getAdminSessionTokenClaims(getAdminSessionToken(request));
+  const session = getAdminSession();
+  const authenticated = Boolean(
+    claims &&
+      session &&
+      session.sessionId === claims.sessionId &&
+      session.signedInAt === claims.signedInAt &&
+      session.expiresAt === claims.expiresAt,
+  );
+  return NextResponse.json(getAdminVisibleState(authenticated));
 }
 
 export async function POST(req: Request) {
@@ -29,7 +45,6 @@ export async function POST(req: Request) {
     findingId?: string;
     pendingId?: string;
     eventId?: string;
-    probes?: unknown;
   };
   const s = getState();
 
@@ -89,6 +104,8 @@ export async function POST(req: Request) {
         if (
           event &&
           (event.endpoint === "/api/target/login" || event.endpoint === "/api/target/search") &&
+          (event.endpoint !== "/api/target/login" ||
+            getAllowedOnceLoginReplay(event.id) !== null) &&
           authorizePendingApproval(event.id)
         ) {
           const headers = new Headers({
@@ -96,22 +113,18 @@ export async function POST(req: Request) {
             "x-hunterx-approved-event": event.id,
           });
           if (event.endpoint === "/api/target/login") {
-            const credentials =
-              event.replay && "username" in event.replay
-                ? event.replay
-                : { username: event.payload, password: "" };
-            await handleLogin(
-              new Request("http://hunterx.local/api/target/login", {
-                method: "POST",
-                headers,
-                body: JSON.stringify(credentials),
-              }),
-            );
+            const credentials = getAllowedOnceLoginReplay(event.id);
+            if (credentials) {
+              await handleLogin(
+                new Request("http://hunterx.local/api/target/login", {
+                  method: "POST",
+                  headers,
+                  body: JSON.stringify(credentials),
+                }),
+              );
+            }
           } else {
-            const query =
-              event.replay && "query" in event.replay
-                ? event.replay.query
-                : event.payload;
+            const query = event.payload;
             await handleSearch(
               new Request(
                 `http://hunterx.local/api/target/search?q=${encodeURIComponent(query)}`,
@@ -123,10 +136,41 @@ export async function POST(req: Request) {
       }
       break;
     case "scan": {
-      if (!isScanProbes(body.probes)) {
-        return NextResponse.json({ error: "Live scan probe results are required." }, { status: 400 });
+      let baseUrl: string;
+      try {
+        baseUrl = getLiveScanBaseUrl();
+      } catch {
+        return NextResponse.json(
+          { error: "The configured scan base URL must be an HTTP(S) origin." },
+          { status: 500 },
+        );
       }
-      const findings = findingsFromProbes(body.probes);
+      const passport = getV2Config().passport;
+      const requiredPaths = ["/api/target/login", "/api/target/search"];
+      if (
+        !passport.active ||
+        !passport.ownerHandle.trim() ||
+        !passport.consentTokenId.trim() ||
+        passport.authorizedDomain !== new URL(baseUrl).host ||
+        passport.scanMode === "passive" ||
+        !requiredPaths.every((path) => passport.allowedRoutePaths.includes(path))
+      ) {
+        return NextResponse.json(
+          { error: "The configured scan origin is outside the active Permission Passport scope." },
+          { status: 403 },
+        );
+      }
+
+      let probes;
+      try {
+        probes = await collectLiveScanProbes(baseUrl);
+      } catch {
+        return NextResponse.json(
+          { error: "The configured scan base URL could not be reached." },
+          { status: 502 },
+        );
+      }
+      const findings = findingsFromProbes(probes);
       s.findings = findings;
       s.scans.unshift({ id: crypto.randomUUID(), at: Date.now(), findings: findings.length });
       s.scans = s.scans.slice(0, 20);
