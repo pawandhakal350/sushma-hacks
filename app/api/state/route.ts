@@ -8,6 +8,7 @@ import {
   resolvePendingApproval,
 } from "@/lib/store";
 import { explainEvent, explainScan } from "@/lib/ai";
+import { requireAdminSession } from "@/lib/admin-auth";
 import { findingsFromProbes, isScanProbes } from "@/lib/scan";
 import { POST as handleLogin } from "../target/login/route";
 import { GET as handleSearch } from "../target/search/route";
@@ -17,6 +18,9 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
+  const unauthorized = requireAdminSession(req);
+  if (unauthorized) return unauthorized;
+
   const body = (await req.json().catch(() => ({}))) as {
     action?: string;
     mode?: "auto" | "approval";
@@ -118,4 +122,21 @@ export async function POST(req: Request) {
 
   persistState();
   return NextResponse.json(s);
+}
+
+async function unsupportedMutation(req: Request) {
+  const unauthorized = requireAdminSession(req);
+  if (unauthorized) return unauthorized;
+  return NextResponse.json(
+    { error: "This state mutation method is not supported." },
+    { status: 405, headers: { allow: "GET, POST" } },
+  );
+}
+
+export async function PATCH(req: Request) {
+  return unsupportedMutation(req);
+}
+
+export async function DELETE(req: Request) {
+  return unsupportedMutation(req);
 }

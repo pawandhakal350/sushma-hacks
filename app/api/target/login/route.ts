@@ -1,7 +1,13 @@
 import { NextResponse } from "next/server";
-import { consumeAllowedOnce, guardianDecision, looksLikeSqli, recordEvent } from "@/lib/store";
-
-const attempts = new Map<string, number>();
+import {
+  consumeAllowedOnce,
+  getLoginRateLimit,
+  guardianDecision,
+  looksLikeSqli,
+  recordEvent,
+  recordLoginFailure,
+} from "@/lib/store";
+import { createLoginRateLimitedResponse } from "@/lib/target-responses";
 
 export async function POST(req: Request) {
   const body = (await req.json().catch(() => ({}))) as {
@@ -11,6 +17,10 @@ export async function POST(req: Request) {
   const username = String(body.username ?? "");
   const password = String(body.password ?? "");
   const payload = `${username} ${password}`.trim();
+  const clientId =
+    req.headers.get("x-real-ip")?.trim() ||
+    req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+    "unknown";
 
   const approvalEventId = req.headers.get("x-hunterx-approved-event");
   const allowedOnce = approvalEventId
@@ -43,6 +53,19 @@ export async function POST(req: Request) {
     );
   }
 
+  const loginLimit = getLoginRateLimit(clientId);
+  if (loginLimit.limited) {
+    recordEvent({
+      kind: "bruteforce",
+      endpoint: "/api/target/login",
+      payload: "Repeated login guesses were rate-limited.",
+      blocked: true,
+      status: "blocked",
+      note: "GUARDIAN blocked this login after five failed attempts within 30 seconds.",
+    });
+    return createLoginRateLimitedResponse(loginLimit.retryAfterSeconds);
+  }
+
   if (looksLikeSqli(payload)) {
     recordEvent({
       kind: "sqli",
@@ -62,22 +85,18 @@ export async function POST(req: Request) {
     });
   }
 
-  const key = username || "anonymous";
-  const count = (attempts.get(key) ?? 0) + 1;
-  attempts.set(key, count);
-
   if (username === "admin" && password === "admin123") {
-    attempts.delete(key);
     return NextResponse.json({ ok: true, token: "demo-token-admin", user: "admin" });
   }
 
+  const count = recordLoginFailure(clientId);
   if (count >= 3) {
     recordEvent({
       kind: "bruteforce",
       endpoint: "/api/target/login",
-      payload: `username=${username} (attempt ${count})`,
+      payload: `Repeated login failures (${count})`,
       blocked: false,
-      note: "No rate limiting: repeated password guesses are accepted without lockout.",
+      note: "Repeated failed login attempts from this client; the next attempt will be rate-limited.",
     }, existingEventId);
   }
 

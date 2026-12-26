@@ -8,18 +8,23 @@ const SECURITY_HEADERS = [
   ["Strict-Transport-Security", "strict-transport-security"],
   ["X-Frame-Options", "x-frame-options"],
   ["X-Content-Type-Options", "x-content-type-options"],
+  ["Referrer-Policy", "referrer-policy"],
+  ["Permissions-Policy", "permissions-policy"],
 ] as const;
 
 const MAX_URL_LENGTH = 2048;
 const MAX_REDIRECTS = 3;
 const DNS_TIMEOUT_MS = 4000;
 const REQUEST_TIMEOUT_MS = 6000;
+const HEADER_GRADES = ["F", "F", "C", "C", "B", "A", "A+"] as const;
 
 export type HeaderGrade = {
   name: string;
   value: string | null;
   present: boolean;
 };
+
+export type HeaderLetterGrade = (typeof HEADER_GRADES)[number];
 
 export class HeaderCheckError extends Error {
   readonly code: "invalid-url" | "unsafe-target" | "timeout" | "unreachable";
@@ -44,6 +49,21 @@ export function gradeSecurityHeaders(
   });
 }
 
+export function calculateHeaderGrade(present: number): HeaderLetterGrade {
+  return HEADER_GRADES[Math.min(Math.max(Math.floor(present), 0), 6)];
+}
+
+export function shouldRetryWithGet(statusCode: number): boolean {
+  return statusCode === 403 || statusCode === 405;
+}
+
+export async function requestWithHeadFallback<T extends { statusCode: number }>(
+  send: (method: "HEAD" | "GET") => Promise<T>,
+): Promise<T> {
+  const headResponse = await send("HEAD");
+  return shouldRetryWithGet(headResponse.statusCode) ? send("GET") : headResponse;
+}
+
 export function parseExternalUrl(value: unknown): URL {
   if (typeof value !== "string" || value.length === 0 || value.length > MAX_URL_LENGTH) {
     throw new HeaderCheckError("invalid-url", "Enter a valid public HTTP(S) domain URL.");
@@ -51,7 +71,10 @@ export function parseExternalUrl(value: unknown): URL {
 
   let url: URL;
   try {
-    url = new URL(value);
+    const normalizedValue = /^[a-z][a-z\d+.-]*:\/\//i.test(value)
+      ? value
+      : `https://${value}`;
+    url = new URL(normalizedValue);
   } catch {
     throw new HeaderCheckError("invalid-url", "Enter a valid public HTTP(S) domain URL.");
   }
@@ -140,20 +163,24 @@ async function resolvePublicAddress(hostname: string): Promise<{
 function requestHeaders(
   url: URL,
   resolvedAddress: { address: string; family: number },
+  method: "HEAD" | "GET",
 ): Promise<{ statusCode: number; headers: http.IncomingHttpHeaders }> {
   return new Promise((resolve, reject) => {
+    const controller = method === "GET" ? new AbortController() : undefined;
     const request = (url.protocol === "https:" ? https.request : http.request)(url, {
-      method: "HEAD",
+      method,
       headers: { "user-agent": "HUNTERX security header check" },
       lookup: (_hostname, _options, callback) => {
         if (_options && typeof _options === "object" && _options.all) { (callback as any)(null, [resolvedAddress]); } else { callback(null, resolvedAddress.address, resolvedAddress.family); }
       },
       timeout: REQUEST_TIMEOUT_MS,
+      signal: controller?.signal,
     }, (response) => {
       const result = {
         statusCode: response.statusCode ?? 0,
         headers: response.headers,
       };
+      controller?.abort();
       response.destroy();
       resolve(result);
     });
@@ -177,7 +204,9 @@ export async function checkExternalHeaders(value: unknown) {
 
   for (let redirects = 0; ; redirects += 1) {
     const resolvedAddress = await resolvePublicAddress(url.hostname);
-    const response = await requestHeaders(url, resolvedAddress);
+    const response = await requestWithHeadFallback((method) =>
+      requestHeaders(url, resolvedAddress, method),
+    );
     const location = response.headers.location;
 
     if (
@@ -199,12 +228,15 @@ export async function checkExternalHeaders(value: unknown) {
 
     const headers = gradeSecurityHeaders(response.headers);
     const present = headers.filter((header) => header.present).length;
+    const poweredBy = response.headers["x-powered-by"];
     return {
       url: url.origin,
       statusCode: response.statusCode,
       score: { present, total: headers.length },
+      grade: calculateHeaderGrade(present),
       headers,
       missingHeaders: headers.filter((header) => !header.present).map((header) => header.name),
+      poweredBy: Array.isArray(poweredBy) ? poweredBy.join(", ") : poweredBy?.trim() || null,
     };
   }
 }

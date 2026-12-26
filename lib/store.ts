@@ -65,8 +65,77 @@ export type State = {
   insight?: ScanInsight;
 };
 
-const g = globalThis as unknown as { __hunterx?: State };
+const LOGIN_FAILURE_LIMIT = 5;
+const LOGIN_FAILURE_WINDOW_MS = 30_000;
+const MAX_LOGIN_RATE_LIMIT_CLIENTS = 10_000;
+const g = globalThis as unknown as {
+  __hunterx?: State;
+  __hunterxLoginFailures?: Map<string, number[]>;
+  __hunterxLoginFailureCleanupAt?: number;
+};
 const stateFile = join(process.cwd(), "data", "hunterx-state.json");
+
+function loginFailures(): Map<string, number[]> {
+  return (g.__hunterxLoginFailures ??= new Map());
+}
+
+function pruneExpiredLoginFailures(now: number): void {
+  if (now - (g.__hunterxLoginFailureCleanupAt ?? 0) < LOGIN_FAILURE_WINDOW_MS) return;
+
+  const failures = loginFailures();
+  for (const [clientId, timestamps] of failures) {
+    const recent = timestamps.filter((timestamp) => timestamp > now - LOGIN_FAILURE_WINDOW_MS);
+    if (recent.length === 0) failures.delete(clientId);
+    else if (recent.length !== timestamps.length) failures.set(clientId, recent);
+  }
+  g.__hunterxLoginFailureCleanupAt = now;
+}
+
+function recentLoginFailures(clientId: string, now: number): number[] {
+  const failures = loginFailures();
+  const recent = (failures.get(clientId) ?? []).filter(
+    (timestamp) => timestamp > now - LOGIN_FAILURE_WINDOW_MS,
+  );
+  if (recent.length === 0) failures.delete(clientId);
+  else failures.set(clientId, recent);
+  return recent;
+}
+
+export function getLoginRateLimit(clientId: string, now = Date.now()) {
+  pruneExpiredLoginFailures(now);
+  const recent = recentLoginFailures(clientId, now);
+  if (recent.length === 0 && loginFailures().size >= MAX_LOGIN_RATE_LIMIT_CLIENTS) {
+    return {
+      limited: true,
+      retryAfterSeconds: Math.ceil(LOGIN_FAILURE_WINDOW_MS / 1000),
+      failedAttempts: LOGIN_FAILURE_LIMIT,
+    };
+  }
+  const limited = recent.length >= LOGIN_FAILURE_LIMIT;
+  return {
+    limited,
+    retryAfterSeconds: limited
+      ? Math.max(1, Math.ceil((recent[0] + LOGIN_FAILURE_WINDOW_MS - now) / 1000))
+      : 0,
+    failedAttempts: recent.length,
+  };
+}
+
+export function recordLoginFailure(clientId: string, now = Date.now()): number {
+  pruneExpiredLoginFailures(now);
+  const recent = recentLoginFailures(clientId, now);
+  if (recent.length === 0 && loginFailures().size >= MAX_LOGIN_RATE_LIMIT_CLIENTS) {
+    return LOGIN_FAILURE_LIMIT;
+  }
+  recent.push(now);
+  loginFailures().set(clientId, recent);
+  return recent.length;
+}
+
+function clearLoginRateLimits(): void {
+  g.__hunterxLoginFailures?.clear();
+  g.__hunterxLoginFailureCleanupAt = undefined;
+}
 
 function createInitialState(): State {
   return {
@@ -152,6 +221,7 @@ export function adjustScore(delta: number) {
 
 export function resetState(): State {
   g.__hunterx = createInitialState();
+  clearLoginRateLimits();
   persistState();
   return g.__hunterx;
 }

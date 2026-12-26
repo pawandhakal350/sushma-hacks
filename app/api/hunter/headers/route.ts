@@ -1,12 +1,32 @@
 import { NextResponse } from "next/server";
 import { checkExternalHeaders, HeaderCheckError } from "@/lib/external-headers";
+import { askGemini } from "@/lib/gemini";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 async function check(url: unknown) {
   try {
-    return NextResponse.json(await checkExternalHeaders(url));
+    const result = await checkExternalHeaders(url);
+    const fallbackSummary =
+      result.missingHeaders.length === 0
+        ? `${result.url} returned all six checked security headers (grade ${result.grade}).`
+        : `${result.url} is missing ${result.missingHeaders.join(", ")} (grade ${result.grade}). Add and test these headers in your web server configuration.`;
+    const summary = await askGemini(
+      [
+        "Summarize this read-only HTTP security-header audit in two concise sentences for a non-technical website owner.",
+        "Only use the supplied facts. Do not infer exploitable vulnerabilities or invent remediation that does not match the missing headers.",
+        `Domain: ${JSON.stringify(result.url)}`,
+        `HTTP status: ${result.statusCode}`,
+        `Header grade: ${result.grade} (${result.score.present}/${result.score.total} present)`,
+        `Missing headers: ${JSON.stringify(result.missingHeaders)}`,
+        `X-Powered-By exposed: ${result.poweredBy ? "yes" : "no"}`,
+      ].join("\n"),
+    );
+    return NextResponse.json({
+      ...result,
+      insight: { summary: summary ?? fallbackSummary, source: summary ? "gemini" : "static" },
+    });
   } catch (error) {
     if (error instanceof HeaderCheckError) {
       const status =

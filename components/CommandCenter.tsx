@@ -4,7 +4,11 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import Image from "next/image";
 import { gsap } from "gsap";
 import { useGSAP } from "@gsap/react";
-import type { AttackKind, State } from "@/lib/store";
+import {
+  createExternalHeaderFinding,
+  HEADER_REMEDIATIONS,
+} from "@/lib/external-header-findings";
+import type { AttackKind, Finding, State } from "@/lib/store";
 
 gsap.registerPlugin(useGSAP);
 
@@ -14,8 +18,40 @@ type HeaderCheckResult = {
   url: string;
   statusCode: number;
   score: { present: number; total: number };
+  grade: "A+" | "A" | "B" | "C" | "F";
   headers: { name: string; value: string | null; present: boolean }[];
+  missingHeaders: string[];
+  poweredBy: string | null;
+  insight: { summary: string; source: "gemini" | "static" };
 };
+
+function createHeaderRemediationSnippets(missingHeaders: string[]) {
+  const rules = missingHeaders.flatMap((name) => {
+    const remediation = HEADER_REMEDIATIONS[name];
+    return remediation ? [{ name, ...remediation }] : [];
+  });
+  return {
+    nextConfig: [
+      'import type { NextConfig } from "next";',
+      "",
+      "const securityHeaders = [",
+      ...rules.map(
+        ({ name, value }) =>
+          `  { key: ${JSON.stringify(name)}, value: ${JSON.stringify(value)} },`,
+      ),
+      "];",
+      "",
+      "const nextConfig: NextConfig = {",
+      "  async headers() {",
+      '    return [{ source: "/:path*", headers: securityHeaders }];',
+      "  },",
+      "};",
+      "",
+      "export default nextConfig;",
+    ].join("\n"),
+    nginx: rules.map((rule) => rule.nginx).join("\n"),
+  };
+}
 
 const TABS: { id: Tab; label: string }[] = [
   { id: "hunter", label: "HUNTER Scanner" },
@@ -46,11 +82,17 @@ export default function CommandCenter() {
   const [tab, setTab] = useState<Tab>("hunter");
   const [busy, setBusy] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [adminAuthenticated, setAdminAuthenticated] = useState(false);
+  const [adminLoginOpen, setAdminLoginOpen] = useState(false);
+  const [adminAuthBusy, setAdminAuthBusy] = useState(false);
+  const [adminAuthChecking, setAdminAuthChecking] = useState(true);
   const [authorized, setAuthorized] = useState(false);
   const [headerUrl, setHeaderUrl] = useState("");
   const [headerResult, setHeaderResult] = useState<HeaderCheckResult | null>(null);
+  const [externalHeaderFindings, setExternalHeaderFindings] = useState<Finding[]>([]);
   const [headerError, setHeaderError] = useState<string | null>(null);
   const [headerBusy, setHeaderBusy] = useState(false);
+  const displayedInsight = headerResult?.insight ?? state.insight;
   const root = useRef<HTMLDivElement>(null);
   const toastRef = useRef<HTMLDivElement>(null);
   const scoreRingRef = useRef<SVGCircleElement>(null);
@@ -69,17 +111,99 @@ export default function CommandCenter() {
     refresh();
   }, [refresh]);
 
+  useEffect(() => {
+    let active = true;
+    void fetch("/api/admin/session", { cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok) throw new Error("Session status request failed.");
+        return (await response.json()) as { authenticated: boolean };
+      })
+      .then(({ authenticated }) => {
+        if (active) setAdminAuthenticated(authenticated);
+      })
+      .catch(() => {
+        if (active) setToast("Could not verify the administrator session.");
+      })
+      .finally(() => {
+        if (active) setAdminAuthChecking(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const post = useCallback(
     async (body: Record<string, unknown>) => {
+      if (!adminAuthenticated) {
+        setAdminLoginOpen(true);
+        setToast("Sign in to manage GUARDIAN settings.");
+        return;
+      }
+
       const res = await fetch("/api/state", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
       });
-      setState(await res.json());
+      const data = (await res.json()) as State & { error?: string };
+      if (!res.ok) {
+        if (res.status === 401) {
+          setAdminAuthenticated(false);
+          setAdminLoginOpen(true);
+        }
+        setToast(data.error ?? "HUNTERX could not update state.");
+        return;
+      }
+      setState(data);
     },
-    [],
+    [adminAuthenticated],
   );
+
+  const signIn = useCallback(async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const password = new FormData(form).get("password");
+    if (typeof password !== "string" || password.length === 0) {
+      setToast("Enter the admin password to sign in.");
+      return;
+    }
+    setAdminAuthBusy(true);
+    try {
+      const response = await fetch("/api/admin/session", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ password }),
+      });
+      const data = (await response.json()) as { authenticated?: boolean; error?: string };
+      if (!response.ok) {
+        setToast(data.error ?? "Admin sign-in failed.");
+        return;
+      }
+      setAdminAuthenticated(data.authenticated === true);
+      setAdminLoginOpen(false);
+      form.reset();
+      setToast("Signed in. The session expires after eight hours.");
+    } catch {
+      setToast("Could not complete admin sign-in. Please try again.");
+    } finally {
+      setAdminAuthBusy(false);
+    }
+  }, []);
+
+  const signOut = useCallback(async () => {
+    try {
+      const response = await fetch("/api/admin/session", { method: "DELETE" });
+      const data = (await response.json()) as { error?: string };
+      if (!response.ok) {
+        setToast(data.error ?? "Could not end the admin session.");
+        return;
+      }
+      setAdminAuthenticated(false);
+      setToast("Signed out.");
+    } catch {
+      setToast("Could not end the admin session. Please try again.");
+    }
+  }, []);
 
   useGSAP(
     () => {
@@ -132,7 +256,7 @@ export default function CommandCenter() {
     },
     {
       scope: root,
-      dependencies: [tab, state.rules.length, state.scans.length, state.findings.length, state.insight, busy],
+      dependencies: [tab, state.rules.length, state.scans.length, state.findings.length, externalHeaderFindings.length, state.insight, busy],
       revertOnUpdate: true,
     },
   );
@@ -152,7 +276,7 @@ export default function CommandCenter() {
         gsap.from(newItems, { y: 12, autoAlpha: 0, duration: 0.35, stagger: 0.055, ease: "power2.out" });
       }
     },
-    { scope: root, dependencies: [tab, state.findings, state.events] },
+    { scope: root, dependencies: [tab, state.findings, externalHeaderFindings, state.events] },
   );
 
   useEffect(() => {
@@ -210,7 +334,8 @@ export default function CommandCenter() {
         } else {
           let held = 0;
           let blocked = 0;
-          for (let i = 0; i < 4; i++) {
+          let rateLimited = 0;
+          for (let i = 0; i < 6; i++) {
             const res = await fetch("/api/target/login", {
               method: "POST",
               headers: { "content-type": "application/json" },
@@ -218,14 +343,19 @@ export default function CommandCenter() {
             });
             const data = await res.json();
             if (data.pending) held += 1;
-            else if (data.blocked) blocked += 1;
+            else if (data.blocked) {
+              blocked += 1;
+              if (res.status === 429) rateLimited += 1;
+            }
           }
           setToast(
             held > 0
               ? `GUARDIAN held ${held} brute-force request${held === 1 ? "" : "s"} for admin approval.`
+              : rateLimited > 0
+                ? `GUARDIAN rate-limited ${rateLimited} brute-force request${rateLimited === 1 ? "" : "s"} with HTTP 429.`
               : blocked > 0
                 ? `GUARDIAN blocked ${blocked} brute-force request${blocked === 1 ? "" : "s"}.`
-                : "Brute-force sent 4 password guesses — no lockout.",
+                : "Brute-force sent 6 password guesses — no lockout.",
           );
         }
       } finally {
@@ -296,12 +426,12 @@ export default function CommandCenter() {
     }
   }, [post]);
 
-  const checkHeaders = useCallback(async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
+  const checkHeaderUrl = useCallback(async (url: string) => {
     if (!authorized) {
       setHeaderError("Confirm you are authorized to assess this website first.");
       return;
     }
+    setHeaderUrl(url);
     setHeaderBusy(true);
     setHeaderError(null);
     setHeaderResult(null);
@@ -309,20 +439,41 @@ export default function CommandCenter() {
       const response = await fetch("/api/hunter/headers", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ url: headerUrl }),
+        body: JSON.stringify({ url }),
       });
       const data = (await response.json()) as HeaderCheckResult & { error?: string };
       if (!response.ok) {
         setHeaderError(data.error ?? "The header check failed. Verify the URL and try again.");
         return;
       }
-      setHeaderResult(data);
+      const finding = createExternalHeaderFinding(data);
+      setHeaderResult({
+        ...data,
+        insight: {
+          ...data.insight,
+          summary: `${finding.plain} ${data.insight.summary}`,
+        },
+      });
+      setExternalHeaderFindings((previous) => [
+        finding,
+        ...previous.filter((existing) => existing.id !== finding.id),
+      ]);
     } catch {
       setHeaderError("Could not read the header-check response. Please try again.");
     } finally {
       setHeaderBusy(false);
     }
-  }, [authorized, headerUrl]);
+  }, [authorized]);
+
+  const checkHeaders = useCallback(async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    await checkHeaderUrl(headerUrl);
+  }, [checkHeaderUrl, headerUrl]);
+
+  const headerRemediation = headerResult?.missingHeaders.length
+    ? createHeaderRemediationSnippets(headerResult.missingHeaders)
+    : null;
+  const findings = [...externalHeaderFindings, ...state.findings];
 
   const exportReport = useCallback(() => {
     const lines = [
@@ -336,18 +487,22 @@ export default function CommandCenter() {
       "",
       "## Vulnerabilities",
       "",
-      ...(state.findings.length === 0
+      ...(findings.length === 0
         ? ["No findings recorded yet."]
-        : state.findings.flatMap((f) => [
-            `### ${f.title} (${f.severity})`,
-            "",
-            `- Endpoint: \`${f.endpoint}\``,
-            `- What it means: ${f.plain}`,
-            `- Fix: ${f.fix}`,
-            `- WAF rule: \`${f.rule}\``,
-            `- Pushed to GUARDIAN: ${f.pushed ? "yes" : "no"}`,
-            "",
-          ])),
+        : findings.flatMap((f) => {
+            const external = f.id.startsWith("external-header:");
+            return [
+              `### ${f.title} (${f.severity})`,
+              "",
+              `- Endpoint: \`${f.endpoint}\``,
+              `- What it means: ${f.plain}`,
+              `- Fix: ${f.fix}`,
+              ...(external
+                ? ["- Target: external (advisory only)"]
+                : [`- WAF rule: \`${f.rule}\``, `- Pushed to GUARDIAN: ${f.pushed ? "yes" : "no"}`]),
+              "",
+            ];
+          })),
       "## Active WAF Rules",
       "",
       ...(state.rules.length === 0
@@ -363,7 +518,7 @@ export default function CommandCenter() {
     a.download = `hunterx-report-${new Date().toISOString().slice(0, 10)}.md`;
     a.click();
     URL.revokeObjectURL(url);
-  }, [state]);
+  }, [findings, state]);
 
   const scoreTone =
     state.score >= 70 ? "var(--ok)" : state.score >= 45 ? "var(--accent)" : "var(--danger)";
@@ -371,7 +526,7 @@ export default function CommandCenter() {
   const aiComplete = Boolean(state.insight);
   const guardianComplete = state.rules.length > 0 || state.findings.some((finding) => finding.pushed);
   const activeWorkflowStep = busy === "scan" ? 0 : !scanComplete ? 0 : !aiComplete ? 1 : !guardianComplete ? 2 : -1;
-  const isRuleActive = (finding: State["findings"][number]) =>
+  const isRuleActive = (finding: Finding) =>
     finding.pushed ||
     state.rules.includes(finding.rule) ||
     /mitigated|protected/i.test(finding.title);
@@ -404,7 +559,20 @@ export default function CommandCenter() {
             ))}
           </nav>
 
-          <div className="ml-auto flex items-center gap-3">
+          <div className="ml-auto flex items-center gap-2 sm:gap-3">
+            {adminAuthenticated ? (
+              <button className="btn" onClick={signOut}>Sign out</button>
+            ) : (
+              <button
+                className="btn"
+                onClick={() => setAdminLoginOpen((open) => !open)}
+                aria-controls="admin-sign-in"
+                aria-expanded={adminLoginOpen}
+                disabled={adminAuthChecking}
+              >
+                {adminAuthChecking ? "Checking session…" : "Admin sign in"}
+              </button>
+            )}
             <div className="text-right leading-tight">
               <div className="text-[11px] text-[var(--muted)]">Security Score</div>
             </div>
@@ -440,6 +608,48 @@ export default function CommandCenter() {
           </div>
         </div>
       </header>
+
+      {adminLoginOpen && (
+        <section
+          id="admin-sign-in"
+          className="mx-auto max-w-6xl px-5 pt-4"
+          aria-labelledby="admin-sign-in-title"
+        >
+          <div className="rounded-xl border border-[var(--line)] bg-white p-4 shadow-sm">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 id="admin-sign-in-title" className="text-sm font-semibold">Admin sign in</h2>
+                <p className="mt-1 text-xs text-[var(--muted)]">
+                  Your password is exchanged for a short-lived, HttpOnly session and is not saved in browser storage.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => setAdminLoginOpen(false)}
+                aria-label="Close admin sign-in form"
+              >
+                Close
+              </button>
+            </div>
+            <form onSubmit={signIn} className="mt-3 flex flex-col gap-2 sm:flex-row">
+              <label className="sr-only" htmlFor="admin-sign-in-password">Admin password</label>
+              <input
+                id="admin-sign-in-password"
+                name="password"
+                type="password"
+                autoComplete="current-password"
+                required
+                className="min-w-0 flex-1 rounded-full border border-[var(--line)] bg-white px-4 py-2.5 text-sm text-[var(--text)] placeholder:text-[var(--muted)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
+                placeholder="Admin password"
+              />
+              <button className="btn btn-primary shrink-0" type="submit" disabled={adminAuthBusy}>
+                {adminAuthBusy ? "Signing in…" : "Sign in"}
+              </button>
+            </form>
+          </div>
+        </section>
+      )}
 
       <main className="mx-auto max-w-6xl px-5 py-6">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
@@ -581,18 +791,22 @@ export default function CommandCenter() {
                     <h2 className="text-sm font-semibold">Live External Domain Header Check</h2>
                     <span className="mt-0.5 inline-block text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--muted)]">Read-only security check</span>
                   </div>
+                  <span className="ml-auto shrink-0 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-1 text-[9px] font-semibold tracking-wide text-emerald-800">
+                    SSRF-Safe Pinned DNS
+                  </span>
                 </div>
                 <p className="mt-1 text-xs text-[var(--muted)]">
-                  Confirm authorization above. Sends a read-only HEAD request to a public domain.
+                  Confirm authorization above. Uses a read-only HEAD request with a GET fallback when needed; the destination IP stays pinned.
                 </p>
                 <form onSubmit={checkHeaders} className="mt-3 flex flex-col gap-2 sm:flex-row" aria-busy={headerBusy}>
                   <label className="sr-only" htmlFor="external-header-url">Public domain URL</label>
                   <input
                     id="external-header-url"
-                    type="url"
+                    type="text"
+                    inputMode="url"
                     autoComplete="url"
                     required
-                    placeholder="https://example.com"
+                    placeholder="github.com or https://example.com"
                     value={headerUrl}
                     onChange={(event) => setHeaderUrl(event.target.value)}
                     className="min-w-0 flex-1 rounded-full border border-[var(--line)] bg-white px-4 py-2.5 text-sm text-[var(--text)] placeholder:text-[var(--muted)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
@@ -606,19 +820,43 @@ export default function CommandCenter() {
                     {headerBusy ? "Checking…" : "Check Headers"}
                   </button>
                 </form>
+                <div className="mt-2 flex flex-wrap items-center gap-1.5" role="group" aria-label="Demo domains">
+                  <span className="mr-1 text-[10px] text-[var(--muted)]">Try:</span>
+                  {["github.com", "example.com", "cloudflare.com"].map((domain) => (
+                    <button
+                      key={domain}
+                      type="button"
+                      onClick={() => void checkHeaderUrl(domain)}
+                      disabled={headerBusy || !authorized}
+                      title={authorized ? `Check ${domain}` : "Confirm website authorization above first"}
+                      className="rounded-full border border-[var(--line)] bg-white px-2.5 py-1 text-[10px] font-medium text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--text)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {domain}
+                    </button>
+                  ))}
+                </div>
                 {headerError && (
                   <p className="mt-2 rounded-full border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs text-rose-800" role="alert">{headerError}</p>
                 )}
                 {headerResult && (
                   <div className="mt-3" aria-live="polite">
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <span className="mono text-[var(--muted)]">
-                        {headerResult.url} · HTTP {headerResult.statusCode}
-                      </span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="mono text-[var(--muted)]">{headerResult.url}</span>
+                        <span className="mono text-[var(--muted)]">HTTP {headerResult.statusCode}</span>
+                        <span className={`rounded-full border px-2 py-0.5 font-semibold ${headerResult.grade === "F" ? "border-rose-200 bg-rose-50 text-rose-800" : "border-emerald-200 bg-emerald-50 text-emerald-800"}`}>
+                          Grade {headerResult.grade}
+                        </span>
+                      </div>
                       <span className="font-medium text-[var(--text)]">
                         {headerResult.score.present}/{headerResult.score.total} present
                       </span>
                     </div>
+                    {headerResult.poweredBy && (
+                      <p className="mt-2 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-2 text-[11px] text-sky-900">
+                        Informational note: X-Powered-By is exposed ({headerResult.poweredBy}).
+                      </p>
+                    )}
                     <ul className="mt-2 grid gap-1.5 sm:grid-cols-2">
                       {headerResult.headers.map((header) => (
                         <li
@@ -655,16 +893,18 @@ export default function CommandCenter() {
                   </div>
                 )}
               </div>
-              {state.insight && (
+              {displayedInsight && (
                 <div className="mt-4 rounded-xl border border-[var(--line)] bg-[var(--panel-2)] p-3.5">
                   <div className="flex items-center gap-2">
-                    <span className="text-xs font-semibold">AI summary</span>
+                    <span className="text-xs font-semibold">
+                      {headerResult ? "External domain AI summary" : "AI summary"}
+                    </span>
                     <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-800">
-                      {state.insight.source === "gemini" ? "Gemini live" : "offline fallback"}
+                      {displayedInsight.source === "gemini" ? "Gemini live" : "offline fallback"}
                     </span>
                   </div>
                   <p className="mt-1.5 text-xs leading-relaxed text-[var(--muted)]">
-                    {state.insight.summary}
+                    {displayedInsight.summary}
                   </p>
                 </div>
               )}
@@ -672,7 +912,32 @@ export default function CommandCenter() {
 
             <div className="hx-panel panel p-6">
               <h2 className="text-sm font-semibold">Findings</h2>
-              {state.findings.length === 0 ? (
+              {headerResult && headerRemediation && (
+                <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50/70 p-3.5">
+                  <div className="text-sm font-semibold text-amber-950">
+                    External header findings · {headerResult.url}
+                  </div>
+                  <p className="mt-1 text-xs leading-relaxed text-amber-950/80">
+                    Missing: {headerResult.missingHeaders.join(", ")}. Add these response headers in your application or web server configuration.
+                  </p>
+                  <div className="mt-3 grid gap-3">
+                    <div>
+                      <div className="mb-1 text-[11px] font-semibold text-amber-950">next.config.ts</div>
+                      <pre className="overflow-x-auto rounded-lg border border-amber-200 bg-white p-3 text-[10px] leading-relaxed text-[var(--text)]"><code>{headerRemediation.nextConfig}</code></pre>
+                    </div>
+                    <div>
+                      <div className="mb-1 text-[11px] font-semibold text-amber-950">Nginx</div>
+                      <pre className="overflow-x-auto rounded-lg border border-amber-200 bg-white p-3 text-[10px] leading-relaxed text-[var(--text)]"><code>{headerRemediation.nginx}</code></pre>
+                    </div>
+                  </div>
+                  {headerResult.missingHeaders.includes("Content-Security-Policy") && (
+                    <p className="mt-2 text-[10px] leading-relaxed text-amber-950/75">
+                      Review the Content-Security-Policy against your site’s scripts and assets before deploying.
+                    </p>
+                  )}
+                </div>
+              )}
+              {findings.length === 0 ? (
                 <div className="mt-4 overflow-hidden rounded-2xl border border-[var(--line)] bg-gradient-to-br from-[#fffdf8] via-white to-[#f4faf6] p-5">
                   <div className="flex flex-col items-center text-center">
                     <Image
@@ -704,7 +969,7 @@ export default function CommandCenter() {
                 </div>
               ) : (
                 <ul className="hx-findings-list mt-3 space-y-3">
-                  {state.findings.map((f) => (
+                  {findings.map((f) => (
                     <li key={f.id} data-entry-id={f.id} className="hx-finding-item rounded-xl border border-[var(--line)] bg-[var(--panel-2)] p-3.5">
                       <div className="flex items-start justify-between gap-3">
                         <div className="flex min-w-0 items-start gap-2.5">
@@ -725,7 +990,9 @@ export default function CommandCenter() {
                               ? "rounded-full border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-medium text-rose-800"
                               : f.severity === "high"
                                 ? "rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] font-medium text-amber-800"
-                                : "rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-medium text-emerald-800"
+                                : f.severity === "medium"
+                                  ? "rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] font-medium text-amber-800"
+                                  : "rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-medium text-emerald-800"
                           }
                         >
                           {f.severity}
@@ -733,16 +1000,26 @@ export default function CommandCenter() {
                       </div>
                       <p className="mt-2 text-xs leading-relaxed text-[var(--muted)]">{f.plain}</p>
                       <p className="mt-2 text-xs leading-relaxed">
-                        <span className="text-[var(--muted)]">Fix: </span>
-                        {state.insight?.fixes[f.title] ?? f.fix}
+                        <span className="text-[var(--muted)]">
+                          {f.id.startsWith("external-header:") && f.severity === "low" ? "Status: " : "Fix: "}
+                        </span>
+                        {f.id.startsWith("external-header:")
+                          ? f.fix
+                          : state.insight?.fixes[f.title] ?? f.fix}
                       </p>
-                      <button
-                        className="btn mt-3"
-                        onClick={() => post({ action: "push-rule", findingId: f.id })}
-                        disabled={isRuleActive(f)}
-                      >
-                        {isRuleActive(f) ? "Rule active in GUARDIAN" : "Push rule to GUARDIAN"}
-                      </button>
+                      {f.id.startsWith("external-header:") ? (
+                        <span className="mt-3 inline-flex cursor-not-allowed rounded-full border border-sky-200 bg-sky-50 px-3 py-1.5 text-[11px] font-medium text-sky-800">
+                          External target (advisory only)
+                        </span>
+                      ) : (
+                        <button
+                          className="btn mt-3"
+                          onClick={() => post({ action: "push-rule", findingId: f.id })}
+                          disabled={isRuleActive(f)}
+                        >
+                          {isRuleActive(f) ? "Rule active in GUARDIAN" : "Push rule to GUARDIAN"}
+                        </button>
+                      )}
                     </li>
                   ))}
                 </ul>
@@ -936,16 +1213,18 @@ export default function CommandCenter() {
                   className="hx-ambient-rings h-auto w-36 shrink-0 rounded-2xl max-sm:w-24"
                 />
               </div>
-              {state.insight && (
+              {displayedInsight && (
                 <div className="mt-4 rounded-xl border border-[var(--line)] bg-[var(--panel-2)] p-3.5">
                   <div className="flex items-center gap-2">
-                    <span className="text-xs font-semibold">Latest AI insight</span>
+                    <span className="text-xs font-semibold">
+                      {headerResult ? "External domain AI summary" : "Latest AI insight"}
+                    </span>
                     <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-800">
-                      {state.insight.source === "gemini" ? "Gemini live" : "offline fallback"}
+                      {displayedInsight.source === "gemini" ? "Gemini live" : "offline fallback"}
                     </span>
                   </div>
                   <p className="mt-1.5 text-xs leading-relaxed text-[var(--muted)]">
-                    {state.insight.summary}
+                    {displayedInsight.summary}
                   </p>
                 </div>
               )}

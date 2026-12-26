@@ -25,10 +25,11 @@ Early-stage teams ship web apps daily without dedicated security engineers or en
 git clone https://github.com/pawandhakal350/sushma-hacks.git
 cd sushma-hacks
 npm install
+cp .env.example .env.local
 npm run dev
 ```
 
-Visit `http://localhost:3000`. To enable live AI analysis, add `GEMINI_API_KEY=your_key` inside `.env.local`.
+Visit `http://localhost:3000`. To enable live AI analysis, add your Gemini API key to `.env.local`. Sign in from the dashboard to manage GUARDIAN settings; the password is exchanged for an eight-hour HttpOnly session cookie and is not stored in browser storage. Local development defaults to `hunterx-admin`. Set `HUNTERX_ADMIN_PASSWORD` to a unique strong value before exposing the app or deploying it; production rejects the development default.
 
 ## Ethical Use Notice
 

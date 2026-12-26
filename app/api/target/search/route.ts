@@ -7,6 +7,7 @@ import {
   looksLikeXss,
   recordEvent,
 } from "@/lib/store";
+import { createSandboxedHtmlResponse } from "@/lib/target-responses";
 
 const PRODUCTS = [
   { id: 1, name: "HUNTERX Starter", price: 0 },
@@ -83,14 +84,8 @@ export async function GET(req: Request) {
         ? "The remediated search handler HTML-escaped the reflected value."
         : "The sandbox reflected the search value; its CSP sandbox blocks script execution.",
     }, existingEventId);
-    return new NextResponse(
+    return createSandboxedHtmlResponse(
       `<html><body><h1>Search results</h1><p>You searched for: ${remediated ? escapeHtml(q) : q}</p></body></html>`,
-      {
-        headers: {
-          "content-type": "text/html; charset=utf-8",
-          "content-security-policy": "sandbox",
-        },
-      },
     );
   }
 
