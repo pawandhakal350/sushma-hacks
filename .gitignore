@@ -1,0 +1,11 @@
+node_modules
+.next
+out
+next-env.d.ts
+*.tsbuildinfo
+.env.local
+
+# Exclude local AI agent skills & instructions
+.github/skills/
+.github/copilot-instructions.md
+AGENTS.md
