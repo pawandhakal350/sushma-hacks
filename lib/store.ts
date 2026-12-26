@@ -1,3 +1,7 @@
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+export { DEFAULT_SQLI_RULE, DEFAULT_XSS_RULE } from "./waf-rules.mjs";
+
 export type AttackKind = "sqli" | "xss" | "bruteforce";
 export type Severity = "critical" | "high" | "medium" | "low";
 
@@ -62,20 +66,74 @@ export type State = {
 };
 
 const g = globalThis as unknown as { __hunterx?: State };
+const stateFile = join(process.cwd(), "data", "hunterx-state.json");
+
+function createInitialState(): State {
+  return {
+    score: 42,
+    events: [],
+    findings: [],
+    mode: "auto",
+    pending: [],
+    pendingApprovals: [],
+    allowedOnce: [],
+    scans: [],
+    rules: [],
+  };
+}
+
+function normalizeEncodedPayload(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value
+      .replace(/%27/gi, "'")
+      .replace(/%2f/gi, "/")
+      .replace(/%2a/gi, "*")
+      .replace(/%3d/gi, "=")
+      .replace(/%20/gi, " ");
+  }
+}
+
+function loadState(): State | null {
+  try {
+    const parsed = JSON.parse(readFileSync(stateFile, "utf8")) as Partial<State>;
+    if (
+      typeof parsed.score !== "number" ||
+      !Array.isArray(parsed.events) ||
+      !Array.isArray(parsed.findings) ||
+      !Array.isArray(parsed.rules) ||
+      (parsed.mode !== "auto" && parsed.mode !== "approval")
+    ) {
+      throw new Error("Persisted HUNTERX state has an invalid shape.");
+    }
+    return { ...createInitialState(), ...parsed };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    console.error("Could not load persisted HUNTERX state; using fresh in-memory state.", error);
+    return null;
+  }
+}
+
+export function persistState(): void {
+  const temporaryFile = `${stateFile}.${process.pid}.tmp`;
+  try {
+    mkdirSync(join(process.cwd(), "data"), { recursive: true });
+    writeFileSync(temporaryFile, JSON.stringify(getState(), null, 2), "utf8");
+    renameSync(temporaryFile, stateFile);
+  } catch (error) {
+    try {
+      rmSync(temporaryFile, { force: true });
+    } catch (cleanupError) {
+      console.error("Could not clean up temporary HUNTERX state file.", cleanupError);
+    }
+    console.error("Could not persist HUNTERX state; continuing with in-memory state.", error);
+  }
+}
 
 export function getState(): State {
   if (!g.__hunterx) {
-    g.__hunterx = {
-      score: 42,
-      events: [],
-      findings: [],
-      mode: "auto",
-      pending: [],
-      pendingApprovals: [],
-      allowedOnce: [],
-      scans: [],
-      rules: [],
-    };
+    g.__hunterx = loadState() ?? createInitialState();
   }
   const s = g.__hunterx;
   s.pendingApprovals ??= [];
@@ -89,6 +147,13 @@ export function getState(): State {
 export function adjustScore(delta: number) {
   const s = getState();
   s.score = Math.max(0, Math.min(100, s.score + delta));
+  persistState();
+}
+
+export function resetState(): State {
+  g.__hunterx = createInitialState();
+  persistState();
+  return g.__hunterx;
 }
 
 export function recordEvent(
@@ -102,6 +167,7 @@ export function recordEvent(
     : undefined;
   if (existing) {
     Object.assign(existing, event, { blocked: status === "blocked", status });
+    persistState();
     return existing;
   }
   const full: AttackEvent = {
@@ -124,6 +190,7 @@ export function recordEvent(
   } else {
     adjustScore(status === "blocked" ? 2 : -3);
   }
+  persistState();
   return full;
 }
 
@@ -149,6 +216,7 @@ export function resolvePendingApproval(
       ? "An administrator approved blocking this held request."
       : "An administrator allowed this held request once.";
   adjustScore(status === "blocked" ? 2 : -3);
+  persistState();
   return event;
 }
 
@@ -163,6 +231,7 @@ export function authorizePendingApproval(eventId: string): boolean {
     return false;
   }
   if (!s.allowedOnce.includes(eventId)) s.allowedOnce.push(eventId);
+  persistState();
   return true;
 }
 
@@ -178,14 +247,17 @@ export function consumeAllowedOnce(eventId: string, endpoint: string, payload: s
     return false;
   }
   s.allowedOnce = s.allowedOnce.filter((id) => id !== eventId);
+  persistState();
   return resolvePendingApproval(eventId, "passed") !== null;
 }
 
 export function guardianDecision(payload: string): "allow" | "block" | "pending" {
   const s = getState();
+  const normalized = normalizeEncodedPayload(payload);
   const matchesRule = s.rules.some((rule) => {
     try {
-      return new RegExp(rule, "i").test(payload);
+      const pattern = new RegExp(rule, "i");
+      return pattern.test(payload) || pattern.test(normalized);
     } catch {
       return false;
     }
@@ -195,15 +267,20 @@ export function guardianDecision(payload: string): "allow" | "block" | "pending"
 }
 
 export function looksLikeSqli(value: string): boolean {
+  const normalized = normalizeEncodedPayload(value);
   return (
-    /'\s*or\s*'?\d+'?\s*=\s*'?\d+/i.test(value) ||
-    /'\s*or\s*'[^']*'\s*=\s*'[^']*'/i.test(value) ||
-    /union\s+select/i.test(value) ||
-    /'\s*--/.test(value) ||
-    /;\s*drop\s+table/i.test(value)
+    /\/\*|\*\//i.test(normalized) ||
+    /--/i.test(normalized) ||
+    /'\s*or\s*'?\s*\d+'?\s*=\s*'?\s*\d+/i.test(normalized) ||
+    /'\s*or\s*'[^']*'\s*=\s*'[^']*'/i.test(normalized) ||
+    /union\s+select/i.test(normalized) ||
+    /;\s*drop\s+table/i.test(normalized)
   );
 }
 
 export function looksLikeXss(value: string): boolean {
-  return /<script/i.test(value) || /onerror\s*=/i.test(value) || /<img[^>]+onerror/i.test(value) || /javascript:/i.test(value);
+  return /<\s*(script|svg|img|iframe)\b/i.test(value) ||
+    /on(load|error|mouseover)\s*=/i.test(value) ||
+    /javascript\s*:/i.test(value) ||
+    /alert\s*\(/i.test(value);
 }

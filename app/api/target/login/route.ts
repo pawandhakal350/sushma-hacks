@@ -43,20 +43,22 @@ export async function POST(req: Request) {
     );
   }
 
-  const sqli = looksLikeSqli(payload);
-  if (sqli) {
+  if (looksLikeSqli(payload)) {
     recordEvent({
       kind: "sqli",
       endpoint: "/api/target/login",
       payload,
       blocked: false,
-      note: "SQL injection bypassed authentication. The query was built by string concatenation.",
+      note: "The sandbox simulated a SQL injection authentication bypass using fixed demo rows.",
     }, existingEventId);
     return NextResponse.json({
       ok: true,
-      token: "demo-token-admin",
+      token: "demo-token-sqli",
       user: "admin",
-      warning: "SQL injection succeeded — you are logged in as admin.",
+      rows: [
+        { id: 1, username: "admin", role: "administrator" },
+        { id: 2, username: "demo", role: "viewer" },
+      ],
     });
   }
 

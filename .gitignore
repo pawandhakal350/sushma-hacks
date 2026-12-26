@@ -4,6 +4,7 @@ out
 next-env.d.ts
 *.tsbuildinfo
 .env.local
+data/
 
 # Exclude local AI agent skills & instructions
 .github/skills/

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import {
   consumeAllowedOnce,
+  getState,
   guardianDecision,
   looksLikeSqli,
   looksLikeXss,
@@ -12,6 +13,18 @@ const PRODUCTS = [
   { id: 2, name: "GUARDIAN WAF", price: 0 },
   { id: 3, name: "AI Intelligence Pack", price: 0 },
 ];
+
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (character) => {
+    switch (character) {
+      case "&": return "&amp;";
+      case "<": return "&lt;";
+      case ">": return "&gt;";
+      case '"': return "&quot;";
+      default: return "&#39;";
+    }
+  });
+}
 
 export async function GET(req: Request) {
   const q = new URL(req.url).searchParams.get("q") ?? "";
@@ -53,25 +66,35 @@ export async function GET(req: Request) {
       endpoint: "/api/target/search",
       payload: q,
       blocked: false,
-      note: "SQL injection returned every row in the products table.",
+      note: "The search value is treated as data by the parameterized-style product lookup.",
     }, existingEventId);
-    return NextResponse.json({ ok: true, results: PRODUCTS, warning: "SQL injection succeeded — all rows leaked." });
   }
 
   if (looksLikeXss(q)) {
+    const remediated = getState().findings.some(
+      (finding) => finding.endpoint === "/api/target/search" && finding.kind === "xss" && finding.pushed,
+    );
     recordEvent({
       kind: "xss",
       endpoint: "/api/target/search",
       payload: q,
       blocked: false,
-      note: "Reflected XSS: the search term is echoed into the page without escaping.",
+      note: remediated
+        ? "The remediated search handler HTML-escaped the reflected value."
+        : "The sandbox reflected the search value; its CSP sandbox blocks script execution.",
     }, existingEventId);
     return new NextResponse(
-      `<html><body><h1>Search results</h1><p>You searched for: ${q}</p></body></html>`,
-      { headers: { "content-type": "text/html" } },
+      `<html><body><h1>Search results</h1><p>You searched for: ${remediated ? escapeHtml(q) : q}</p></body></html>`,
+      {
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "content-security-policy": "sandbox",
+        },
+      },
     );
   }
 
+  // Search values are data, never SQL syntax; keep database-backed lookups parameterized.
   const results = PRODUCTS.filter((p) =>
     p.name.toLowerCase().includes(q.toLowerCase()),
   );

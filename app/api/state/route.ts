@@ -3,10 +3,12 @@ import {
   adjustScore,
   authorizePendingApproval,
   getState,
+  persistState,
+  resetState,
   resolvePendingApproval,
-  type Finding,
 } from "@/lib/store";
 import { explainEvent, explainScan } from "@/lib/ai";
+import { findingsFromProbes, isScanProbes } from "@/lib/scan";
 import { POST as handleLogin } from "../target/login/route";
 import { GET as handleSearch } from "../target/search/route";
 
@@ -21,6 +23,7 @@ export async function POST(req: Request) {
     findingId?: string;
     pendingId?: string;
     eventId?: string;
+    probes?: unknown;
   };
   const s = getState();
 
@@ -92,44 +95,14 @@ export async function POST(req: Request) {
       }
       break;
     case "scan": {
-      const findings: Finding[] = [
-        {
-          id: crypto.randomUUID(),
-          endpoint: "/api/target/login",
-          kind: "sqli",
-          severity: "critical",
-          title: "SQL injection in login",
-          plain: "The login form pastes what you type straight into a database query. Typing ' OR '1'='1 logs you in as admin without a password.",
-          fix: "Use parameterised queries (prepared statements) so user input is never treated as SQL code.",
-          rule: "('\\s*or\\s*'?\\d+'?\\s*=\\s*'?\\d+|union\\s+select|'\\s*--)",
-          pushed: false,
-        },
-        {
-          id: crypto.randomUUID(),
-          endpoint: "/api/target/search",
-          kind: "xss",
-          severity: "high",
-          title: "Reflected XSS in search",
-          plain: "The search page prints your search term back into the HTML without escaping it, so a <script> tag runs in the visitor's browser.",
-          fix: "Escape all output and set a Content-Security-Policy header.",
-          rule: "(<script|onerror\\s*=|javascript:)",
-          pushed: false,
-        },
-        {
-          id: crypto.randomUUID(),
-          endpoint: "/api/target/login",
-          kind: "headers",
-          severity: "medium",
-          title: "Missing security headers",
-          plain: "Responses lack X-Frame-Options, X-Content-Type-Options and Content-Security-Policy, so the site can be framed or sniffed.",
-          fix: "Add the three headers in next.config.ts or middleware.",
-          rule: "(<iframe|<object)",
-          pushed: false,
-        },
-      ];
+      if (!isScanProbes(body.probes)) {
+        return NextResponse.json({ error: "Live scan probe results are required." }, { status: 400 });
+      }
+      const findings = findingsFromProbes(body.probes);
       s.findings = findings;
       s.scans.unshift({ id: crypto.randomUUID(), at: Date.now(), findings: findings.length });
       s.scans = s.scans.slice(0, 20);
+      persistState();
       s.insight = await explainScan(findings);
       break;
     }
@@ -139,18 +112,10 @@ export async function POST(req: Request) {
       break;
     }
     case "reset":
-      s.score = 42;
-      s.events = [];
-      s.findings = [];
-      s.pending = [];
-      s.pendingApprovals = [];
-      s.allowedOnce = [];
-      s.scans = [];
-      s.rules = [];
-      s.mode = "auto";
-      s.insight = undefined;
-      break;
+      resetState();
+      return NextResponse.json(getState());
   }
 
+  persistState();
   return NextResponse.json(s);
 }

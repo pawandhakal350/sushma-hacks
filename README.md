@@ -22,7 +22,7 @@ Early-stage teams ship web apps daily without dedicated security engineers or en
 ## Quick Start
 
 ```bash
-git clone https://github.com
+git clone https://github.com/pawandhakal350/sushma-hacks.git
 cd sushma-hacks
 npm install
 npm run dev

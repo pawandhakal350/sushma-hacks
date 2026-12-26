@@ -243,7 +243,54 @@ export default function CommandCenter() {
   const runScan = useCallback(async () => {
     setBusy("scan");
     try {
-      await post({ action: "scan" });
+      const login = await fetch("/api/target/login", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ username: "admin' OR '1'='1--", password: "x" }),
+        cache: "no-store",
+      });
+      const collectSearch = async (query: string) => {
+        const response = await fetch(`/api/target/search?q=${encodeURIComponent(query)}`, {
+          cache: "no-store",
+        });
+        return {
+          status: response.status,
+          contentType: response.headers.get("content-type") ?? "",
+          headers: Object.fromEntries(
+            ["x-frame-options", "x-content-type-options", "content-security-policy"].flatMap((name) => {
+              const value = response.headers.get(name);
+              return value ? [[name, value]] : [];
+            }),
+          ),
+          body: await response.text(),
+        };
+      };
+      const loginHeaders = Object.fromEntries(
+        ["x-frame-options", "x-content-type-options", "content-security-policy"].flatMap((name) => {
+          const value = login.headers.get(name);
+          return value ? [[name, value]] : [];
+        }),
+      );
+      const [loginBody, scriptSearch, svgSearch] = await Promise.all([
+        login.text(),
+        collectSearch("<script>alert(1)</script>"),
+        collectSearch("<svg onload=alert(1)>"),
+      ]);
+      await post({
+        action: "scan",
+        probes: {
+          login: {
+            status: login.status,
+            contentType: login.headers.get("content-type") ?? "",
+            headers: loginHeaders,
+            body: loginBody,
+          },
+          scriptSearch,
+          svgSearch,
+        },
+      });
+    } catch {
+      setToast("HUNTER could not complete its live probes. Check the app connection and try again.");
     } finally {
       setBusy(null);
     }
@@ -324,6 +371,10 @@ export default function CommandCenter() {
   const aiComplete = Boolean(state.insight);
   const guardianComplete = state.rules.length > 0 || state.findings.some((finding) => finding.pushed);
   const activeWorkflowStep = busy === "scan" ? 0 : !scanComplete ? 0 : !aiComplete ? 1 : !guardianComplete ? 2 : -1;
+  const isRuleActive = (finding: State["findings"][number]) =>
+    finding.pushed ||
+    state.rules.includes(finding.rule) ||
+    /mitigated|protected/i.test(finding.title);
 
   return (
     <div ref={root} className="min-h-screen pb-32">
@@ -688,9 +739,9 @@ export default function CommandCenter() {
                       <button
                         className="btn mt-3"
                         onClick={() => post({ action: "push-rule", findingId: f.id })}
-                        disabled={f.pushed}
+                        disabled={isRuleActive(f)}
                       >
-                        {f.pushed ? "Rule pushed to GUARDIAN" : "Push rule to GUARDIAN"}
+                        {isRuleActive(f) ? "Rule active in GUARDIAN" : "Push rule to GUARDIAN"}
                       </button>
                     </li>
                   ))}
