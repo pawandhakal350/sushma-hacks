@@ -12,8 +12,10 @@ Small startups and web teams launch applications every day without dedicated sec
 ## Key Features
 - **Mandatory Owner Consent:** Requires explicit website owner authorization before executing any security probe.
 - **Automated Flaw Detection:** Probes target routes (`/api/target/login`, `/api/target/search`) for SQL Injection, Reflected XSS, and Missing Security Headers.
+- **Live External Header Check:** With owner authorization, checks a public HTTP(S) domain using a read-only HEAD request and grades CSP, HSTS, X-Frame-Options, and X-Content-Type-Options.
 - **AI Plain-English Fix Reports & `.md` Export:** Uses Google Gemini API (with automatic offline fallback) and exports downloadable audit reports.
 - **Dual WAF Protection Modes:** Switch live between **Auto-Block Mode** (`403 Forbidden`) and **Admin Approval Mode** (`202 Held` with **Approve Block** / **Allow Once** controls).
+- **Inspectable WAF Rules:** GUARDIAN lists each active HUNTER AI rule with its target endpoint and blocked pattern.
 - **Dynamic Security Score & Attack Simulator:** Tracks live security posture (`0–100`) and includes one-click **SQL Injection**, **XSS**, and **Brute-Force** simulation triggers.
 
 ## Tech Stack

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { gsap } from "gsap";
 import { useGSAP } from "@gsap/react";
 import type { AttackKind, State } from "@/lib/store";
@@ -8,6 +8,13 @@ import type { AttackKind, State } from "@/lib/store";
 gsap.registerPlugin(useGSAP);
 
 type Tab = "hunter" | "guardian" | "intel";
+
+type HeaderCheckResult = {
+  url: string;
+  statusCode: number;
+  score: { present: number; total: number };
+  headers: { name: string; value: string | null; present: boolean }[];
+};
 
 const TABS: { id: Tab; label: string }[] = [
   { id: "hunter", label: "HUNTER Scanner" },
@@ -39,6 +46,10 @@ export default function CommandCenter() {
   const [busy, setBusy] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [authorized, setAuthorized] = useState(false);
+  const [headerUrl, setHeaderUrl] = useState("");
+  const [headerResult, setHeaderResult] = useState<HeaderCheckResult | null>(null);
+  const [headerError, setHeaderError] = useState<string | null>(null);
+  const [headerBusy, setHeaderBusy] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const toastRef = useRef<HTMLDivElement>(null);
 
@@ -155,6 +166,34 @@ export default function CommandCenter() {
       setBusy(null);
     }
   }, [post]);
+
+  const checkHeaders = useCallback(async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!authorized) {
+      setHeaderError("Confirm you are authorized to assess this website first.");
+      return;
+    }
+    setHeaderBusy(true);
+    setHeaderError(null);
+    setHeaderResult(null);
+    try {
+      const response = await fetch("/api/hunter/headers", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ url: headerUrl }),
+      });
+      const data = (await response.json()) as HeaderCheckResult & { error?: string };
+      if (!response.ok) {
+        setHeaderError(data.error ?? "The header check failed. Verify the URL and try again.");
+        return;
+      }
+      setHeaderResult(data);
+    } catch {
+      setHeaderError("Could not read the header-check response. Please try again.");
+    } finally {
+      setHeaderBusy(false);
+    }
+  }, [authorized, headerUrl]);
 
   const exportReport = useCallback(() => {
     const lines = [
@@ -284,6 +323,68 @@ export default function CommandCenter() {
                   GET /api/target/search
                 </div>
               </div>
+              <div className="mt-4 rounded-xl border border-[var(--line)] bg-[var(--panel-2)] p-3.5">
+                <h2 className="text-sm font-semibold">Live External Domain Header Check</h2>
+                <p className="mt-1 text-xs text-[var(--muted)]">
+                  Confirm authorization above. Sends a read-only HEAD request to a public domain.
+                </p>
+                <form onSubmit={checkHeaders} className="mt-3 flex flex-col gap-2 sm:flex-row" aria-busy={headerBusy}>
+                  <label className="sr-only" htmlFor="external-header-url">Public domain URL</label>
+                  <input
+                    id="external-header-url"
+                    type="url"
+                    autoComplete="url"
+                    required
+                    placeholder="https://example.com"
+                    value={headerUrl}
+                    onChange={(event) => setHeaderUrl(event.target.value)}
+                    className="min-w-0 flex-1 rounded-lg border border-[var(--line)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--text)] placeholder:text-[var(--muted)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
+                  />
+                  <button
+                    className="btn btn-primary shrink-0"
+                    type="submit"
+                    disabled={headerBusy || !authorized}
+                    title={authorized ? undefined : "Confirm website authorization above first"}
+                  >
+                    {headerBusy ? "Checking…" : "Check Headers"}
+                  </button>
+                </form>
+                {headerError && (
+                  <p className="mt-2 text-xs text-[#ffb4b4]" role="alert">{headerError}</p>
+                )}
+                {headerResult && (
+                  <div className="mt-3" aria-live="polite">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="mono text-[var(--muted)]">
+                        {headerResult.url} · HTTP {headerResult.statusCode}
+                      </span>
+                      <span className="font-medium text-[var(--text)]">
+                        {headerResult.score.present}/{headerResult.score.total} present
+                      </span>
+                    </div>
+                    <ul className="mt-2 grid gap-1.5 sm:grid-cols-2">
+                      {headerResult.headers.map((header) => (
+                        <li
+                          key={header.name}
+                          className="min-w-0 rounded-lg border border-[var(--line)] bg-[var(--bg)] px-2.5 py-2"
+                        >
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <span className="truncate">{header.name}</span>
+                            <span className={header.present ? "text-[var(--ok)]" : "text-[#ffb4b4]"}>
+                              {header.present ? "Present" : "Missing"}
+                            </span>
+                          </div>
+                          {header.value && (
+                            <code className="mono mt-1 block truncate text-[10px] text-[var(--muted)]" title={header.value}>
+                              {header.value}
+                            </code>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
               {state.insight && (
                 <div className="mt-4 rounded-xl border border-[var(--line)] bg-[var(--panel-2)] p-3.5">
                   <div className="flex items-center gap-2">
@@ -368,6 +469,40 @@ export default function CommandCenter() {
               <div className="mt-4 text-xs text-[var(--muted)]">
                 Active rules: <span className="mono text-[var(--text)]">{state.rules.length}</span>
               </div>
+              {state.rules.length === 0 ? (
+                <p className="mt-2 text-xs text-[var(--muted)]">
+                  Push a HUNTER finding to activate your first rule.
+                </p>
+              ) : (
+                <ul className="mt-3 space-y-2">
+                  {state.rules.map((rule, index) => {
+                    const finding = state.findings.find((item) => item.rule === rule);
+                    return (
+                      <li
+                        key={`${rule}-${index}`}
+                        className="rounded-lg border border-[var(--line)] bg-[var(--panel-2)] p-3"
+                      >
+                        <div className="flex items-start justify-between gap-3 text-xs">
+                          <span className="text-[var(--muted)]">Target endpoint</span>
+                          <span className="mono break-all text-right">
+                            {finding?.endpoint ?? "Unknown target"}
+                          </span>
+                        </div>
+                        <div className="mt-2">
+                          <div className="text-xs text-[var(--muted)]">Blocked pattern</div>
+                          <code className="mono mt-1 block break-all text-xs">{rule}</code>
+                        </div>
+                        <div className="mt-2 flex items-center justify-between text-xs">
+                          <span className="text-[var(--muted)]">Source</span>
+                          <span className="rounded-md bg-[var(--panel)] px-2 py-0.5 text-[10px] font-medium text-[var(--accent)]">
+                            HUNTER AI
+                          </span>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
               {state.pendingApprovals.length > 0 && (
                 <div className="mt-4 space-y-2">
                   <div className="text-xs font-medium">Held for approval</div>
