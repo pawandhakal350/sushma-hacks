@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import Link from "next/link";
 import Image from "next/image";
 import { gsap } from "gsap";
 import { useGSAP } from "@gsap/react";
@@ -8,6 +9,7 @@ import {
   createExternalHeaderFinding,
   HEADER_REMEDIATIONS,
 } from "@/lib/external-header-findings";
+import type { V2Config } from "@/lib/v2-config";
 import type { AttackKind, Finding, State } from "@/lib/store";
 
 gsap.registerPlugin(useGSAP);
@@ -209,18 +211,19 @@ export default function CommandCenter() {
     () => {
       const isTabChange = hasAnimatedTabRef.current;
       hasAnimatedTabRef.current = true;
-      const tl = gsap.timeline({ defaults: { ease: "power3.out" } });
-      if (!isTabChange) {
-        tl.from(".hx-header", { y: -18, autoAlpha: 0, duration: 0.5 });
-      }
-      tl.from(
-        ".hx-panel",
-        { y: 14, autoAlpha: 0, duration: 0.4, stagger: 0.06 },
-        isTabChange ? 0 : "-=0.25",
+      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+      gsap.fromTo(
+        isTabChange ? ".hx-panel" : ".hx-header, .hx-panel, .hx-sim",
+        { y: 10, autoAlpha: 0 },
+        {
+          y: 0,
+          autoAlpha: 1,
+          duration: 0.35,
+          stagger: 0.06,
+          ease: "power3.out",
+          clearProps: "transform,opacity,visibility",
+        },
       );
-      if (!isTabChange) {
-        tl.from(".hx-sim", { y: 40, autoAlpha: 0, duration: 0.5 }, "-=0.3");
-      }
     },
     { scope: root, dependencies: [tab], revertOnUpdate: true },
   );
@@ -373,6 +376,30 @@ export default function CommandCenter() {
   const runScan = useCallback(async () => {
     setBusy("scan");
     try {
+      const settingsResponse = await fetch("/api/v2/settings", { cache: "no-store" });
+      if (!settingsResponse.ok) throw new Error("Could not verify the Permission Passport.");
+      const settings = (await settingsResponse.json()) as V2Config;
+      const requiredPaths = ["/api/target/login", "/api/target/search"];
+      if (!settings.passport.active) {
+        setToast("Activate the Permission Passport in Settings before running active probes.");
+        return;
+      }
+      if (!settings.passport.ownerHandle.trim() || !settings.passport.consentTokenId.trim()) {
+        setToast("Add the owner handle and consent token ID in Settings before scanning.");
+        return;
+      }
+      if (settings.passport.authorizedDomain !== window.location.host) {
+        setToast("The current domain does not match the Permission Passport scope.");
+        return;
+      }
+      if (settings.passport.scanMode === "passive") {
+        setToast("Switch the Permission Passport to an authorized active scan mode.");
+        return;
+      }
+      if (!requiredPaths.every((path) => settings.passport.allowedRoutePaths.includes(path))) {
+        setToast("Allow both built-in target routes in the Permission Passport before scanning.");
+        return;
+      }
       const login = await fetch("/api/target/login", {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -532,7 +559,7 @@ export default function CommandCenter() {
     /mitigated|protected/i.test(finding.title);
 
   return (
-    <div ref={root} className="min-h-screen pb-32">
+    <div ref={root} className="min-h-screen pb-56 sm:pb-32">
       <header className="hx-header sticky top-0 z-20 border-b border-[var(--line)] bg-[var(--bg)]/90 backdrop-blur">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-4 px-5 py-3">
           <div className="flex items-center gap-2.5">
@@ -560,6 +587,9 @@ export default function CommandCenter() {
           </nav>
 
           <div className="ml-auto flex items-center gap-2 sm:gap-3">
+            <Link className="btn" href="/settings">
+              Settings
+            </Link>
             {adminAuthenticated ? (
               <button className="btn" onClick={signOut}>Sign out</button>
             ) : (
@@ -718,7 +748,7 @@ export default function CommandCenter() {
           </div>
         </div>
         {tab === "hunter" && (
-          <section className="grid gap-4 md:grid-cols-[1.1fr_0.9fr]">
+          <section className="grid items-stretch gap-4 md:grid-cols-[1.1fr_0.9fr]">
             <div className="hx-panel panel p-6">
               <div className="flex items-start justify-between gap-3">
                 <div>
@@ -736,18 +766,27 @@ export default function CommandCenter() {
                   className="hx-ambient-rings h-12 w-16 shrink-0 rounded-xl object-cover"
                 />
               </div>
-              <label className="mt-4 flex cursor-pointer items-start gap-2 text-xs text-[var(--muted)]">
-                <input
-                  type="checkbox"
-                  className="mt-0.5 h-3.5 w-3.5 accent-[var(--accent)]"
-                  checked={authorized}
-                  onChange={(e) => setAuthorized(e.target.checked)}
-                />
-                <span>I confirm I am the authorized website owner</span>
-              </label>
+              <div className="mt-4 rounded-xl border border-[#e6e3dc] bg-[#faf8f4] p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
+                  <label className="flex cursor-pointer items-start gap-2 text-xs text-[var(--muted)]">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5 h-3.5 w-3.5 accent-[var(--accent)]"
+                      checked={authorized}
+                      onChange={(e) => setAuthorized(e.target.checked)}
+                    />
+                    <span>I confirm I am the authorized website owner</span>
+                  </label>
+                  <span className="inline-flex flex-wrap items-center gap-x-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[10px] text-emerald-900">
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" aria-hidden="true" />
+                    <span className="font-semibold">Permission Passport</span>
+                    <span>localhost:3000 • Live HTTP Probes</span>
+                  </span>
+                </div>
+              </div>
               <div className="mt-3 flex flex-wrap gap-2">
                 <button
-                  className="btn btn-primary"
+                  className="btn scan-button"
                   onClick={runScan}
                   disabled={busy === "scan" || !authorized}
                   title={authorized ? undefined : "Confirm you are the authorized website owner first"}
@@ -759,23 +798,31 @@ export default function CommandCenter() {
                 </button>
               </div>
               <div className="mt-5 grid gap-2 text-xs text-[var(--muted)]">
-                <div className="mono flex items-center gap-2.5 rounded-lg border border-[var(--line)] bg-[var(--panel-2)] px-3 py-2.5">
+                <div className="flex min-w-0 items-center gap-2.5 rounded-lg border border-[var(--line)] bg-[var(--panel-2)] px-3 py-2.5">
                   <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-amber-50 text-amber-800">
                     <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                       <rect x="5" y="10" width="14" height="11" rx="2" />
                       <path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3" />
                     </svg>
                   </span>
-                  <span>POST /api/target/login</span>
+                  <span className="rounded-md bg-amber-100 px-2 py-1 font-mono text-[10px] font-bold tracking-wide text-amber-900">POST</span>
+                  <span className="mono min-w-0 break-all text-[11px] text-[var(--text)]">/api/target/login</span>
+                  <span className={`ml-auto shrink-0 rounded-full border px-2 py-1 text-[9px] font-semibold ${state.rules.length > 0 ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "border-amber-200 bg-amber-50 text-amber-900"}`}>
+                    {state.rules.length > 0 ? "WAF Active" : "Probe Ready"}
+                  </span>
                 </div>
-                <div className="mono flex items-center gap-2.5 rounded-lg border border-[var(--line)] bg-[var(--panel-2)] px-3 py-2.5">
+                <div className="flex min-w-0 items-center gap-2.5 rounded-lg border border-[var(--line)] bg-[var(--panel-2)] px-3 py-2.5">
                   <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-emerald-50 text-emerald-800">
                     <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                       <circle cx="10.5" cy="10.5" r="6.5" />
                       <path d="m15.5 15.5 4 4M4 10.5h13M10.5 4c1.7 1.8 2.5 4 2.5 6.5s-.8 4.7-2.5 6.5" />
                     </svg>
                   </span>
-                  <span>GET /api/target/search</span>
+                  <span className="rounded-md bg-emerald-100 px-2 py-1 font-mono text-[10px] font-bold tracking-wide text-emerald-900">GET</span>
+                  <span className="mono min-w-0 break-all text-[11px] text-[var(--text)]">/api/target/search</span>
+                  <span className={`ml-auto shrink-0 rounded-full border px-2 py-1 text-[9px] font-semibold ${state.rules.length > 0 ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "border-amber-200 bg-amber-50 text-amber-900"}`}>
+                    {state.rules.length > 0 ? "WAF Active" : "Probe Ready"}
+                  </span>
                 </div>
               </div>
               <div className="mt-4 rounded-xl border border-[var(--line)] bg-[var(--panel-2)] p-4">
@@ -1048,6 +1095,12 @@ export default function CommandCenter() {
                 >
                   Admin Approval
                 </button>
+                <button
+                  className={`btn ${state.mode === "monitoring" ? "btn-primary" : ""}`}
+                  onClick={() => post({ action: "mode", mode: "monitoring" })}
+                >
+                  Monitoring
+                </button>
               </div>
               <div className="mt-4 text-xs text-[var(--muted)]">
                 Active rules: <span className="mono text-[var(--text)]">{state.rules.length}</span>
@@ -1272,26 +1325,28 @@ export default function CommandCenter() {
         )}
       </main>
 
-      <div className="hx-sim fixed inset-x-0 bottom-0 z-30 border-t border-[var(--line)] bg-[var(--panel)]/95 backdrop-blur">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-3 py-3 px-5 sm:pl-32">
-          <div className="mr-1">
-            <div className="text-xs font-semibold">Attack Simulator</div>
-            <div className="text-[11px] text-[var(--muted)]">Send a test attack to the built-in targets</div>
-          </div>
-          {ATTACKS.map((a) => (
-            <button
-              key={a.kind}
-              className="btn btn-danger"
-              title={a.hint}
-              onClick={() => launch(a.kind)}
-              disabled={busy === a.kind}
-            >
-              {busy === a.kind ? "Sending…" : a.label}
+      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30">
+        <div className="mx-auto max-w-6xl px-5">
+          <div className="hx-sim pointer-events-auto mb-6 flex w-full flex-wrap items-center gap-3 rounded-2xl border border-[#e6e3dc] bg-[#fffdf9] px-6 py-4 shadow-[0_1px_2px_rgba(24,24,27,0.04),0_10px_28px_-14px_rgba(24,24,27,0.09)]">
+            <div className="mr-1">
+              <div className="text-xs font-semibold">Attack Simulator</div>
+              <div className="text-[11px] text-[var(--muted)]">Send a test attack to the built-in targets</div>
+            </div>
+            {ATTACKS.map((a) => (
+              <button
+                key={a.kind}
+                className="btn btn-danger"
+                title={a.hint}
+                onClick={() => launch(a.kind)}
+                disabled={busy === a.kind}
+              >
+                {busy === a.kind ? "Sending…" : a.label}
+              </button>
+            ))}
+            <button className="btn ml-auto" onClick={() => post({ action: "reset" })}>
+              Reset
             </button>
-          ))}
-          <button className="btn ml-auto" onClick={() => post({ action: "reset" })}>
-            Reset
-          </button>
+          </div>
         </div>
       </div>
 

@@ -30,7 +30,7 @@ export type Finding = {
   pushed: boolean;
 };
 
-export type GuardianMode = "auto" | "approval";
+export type GuardianMode = "auto" | "approval" | "monitoring";
 
 export type Pending = {
   id: string;
@@ -172,7 +172,7 @@ function loadState(): State | null {
       !Array.isArray(parsed.events) ||
       !Array.isArray(parsed.findings) ||
       !Array.isArray(parsed.rules) ||
-      (parsed.mode !== "auto" && parsed.mode !== "approval")
+      (parsed.mode !== "auto" && parsed.mode !== "approval" && parsed.mode !== "monitoring")
     ) {
       throw new Error("Persisted HUNTERX state has an invalid shape.");
     }
@@ -333,6 +333,7 @@ export function guardianDecision(payload: string): "allow" | "block" | "pending"
     }
   });
   if (!matchesRule) return "allow";
+  if (s.mode === "monitoring") return "allow";
   return s.mode === "auto" ? "block" : "pending";
 }
 

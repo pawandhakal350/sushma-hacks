@@ -1,5 +1,6 @@
 import { askGemini } from "./gemini";
 import type { AttackEvent, Finding } from "./store";
+import { getV2Config } from "./v2-config";
 
 export type ScanInsight = {
   summary: string;
@@ -29,6 +30,7 @@ export async function explainScan(findings: Finding[]): Promise<ScanInsight> {
     source: "static",
   };
   if (findings.length === 0) return fallback;
+  if (!getV2Config().ai.geminiEnabled) return fallback;
 
   const prompt = [
     "You are a friendly security assistant explaining scan results to a non-technical website owner.",
@@ -60,6 +62,7 @@ export async function explainScan(findings: Finding[]): Promise<ScanInsight> {
 
 export async function explainEvent(event: AttackEvent): Promise<string> {
   const fallback = event.note;
+  if (!getV2Config().ai.geminiEnabled) return fallback;
 
   const prompt = [
     "You are a friendly security assistant. Explain this web attack in 2 short sentences for a non-technical site owner: what the attacker tried and what to do about it.",

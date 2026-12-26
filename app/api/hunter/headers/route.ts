@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { checkExternalHeaders, HeaderCheckError } from "@/lib/external-headers";
 import { askGemini } from "@/lib/gemini";
+import { getV2Config } from "@/lib/v2-config";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -12,17 +13,19 @@ async function check(url: unknown) {
       result.missingHeaders.length === 0
         ? `${result.url} returned all six checked security headers (grade ${result.grade}).`
         : `${result.url} is missing ${result.missingHeaders.join(", ")} (grade ${result.grade}). Add and test these headers in your web server configuration.`;
-    const summary = await askGemini(
-      [
-        "Summarize this read-only HTTP security-header audit in two concise sentences for a non-technical website owner.",
-        "Only use the supplied facts. Do not infer exploitable vulnerabilities or invent remediation that does not match the missing headers.",
-        `Domain: ${JSON.stringify(result.url)}`,
-        `HTTP status: ${result.statusCode}`,
-        `Header grade: ${result.grade} (${result.score.present}/${result.score.total} present)`,
-        `Missing headers: ${JSON.stringify(result.missingHeaders)}`,
-        `X-Powered-By exposed: ${result.poweredBy ? "yes" : "no"}`,
-      ].join("\n"),
-    );
+    const summary = getV2Config().ai.geminiEnabled
+      ? await askGemini(
+          [
+            "Summarize this read-only HTTP security-header audit in two concise sentences for a non-technical website owner.",
+            "Only use the supplied facts. Do not infer exploitable vulnerabilities or invent remediation that does not match the missing headers.",
+            `Domain: ${JSON.stringify(result.url)}`,
+            `HTTP status: ${result.statusCode}`,
+            `Header grade: ${result.grade} (${result.score.present}/${result.score.total} present)`,
+            `Missing headers: ${JSON.stringify(result.missingHeaders)}`,
+            `X-Powered-By exposed: ${result.poweredBy ? "yes" : "no"}`,
+          ].join("\n"),
+        )
+      : null;
     return NextResponse.json({
       ...result,
       insight: { summary: summary ?? fallbackSummary, source: summary ? "gemini" : "static" },
