@@ -3,18 +3,25 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import Image from "next/image";
+import { useRouter } from "next/navigation";
 import { gsap } from "gsap";
 import { useGSAP } from "@gsap/react";
+<<<<<<< HEAD
 import {
   createExternalHeaderFinding,
   HEADER_REMEDIATIONS,
 } from "@/lib/external-header-findings";
 import type { V2Config } from "@/lib/v2-config";
 import type { AdminSessionMetadata, AttackKind, Finding, State } from "@/lib/store";
+=======
+import EarthBackdrop from "@/components/EarthBackdrop";
+import ExperienceView from "@/components/ExperienceView";
+import type { AttackKind, State } from "@/lib/store";
+>>>>>>> ac20c1a (added ui changes)
 
 gsap.registerPlugin(useGSAP);
 
-type Tab = "hunter" | "guardian" | "intel";
+type Tab = "world" | "hunter" | "guardian" | "intel" | "paths";
 
 type HeaderCheckResult = {
   url: string;
@@ -56,9 +63,11 @@ function createHeaderRemediationSnippets(missingHeaders: string[]) {
 }
 
 const TABS: { id: Tab; label: string }[] = [
-  { id: "hunter", label: "HUNTER Scanner" },
-  { id: "guardian", label: "GUARDIAN WAF" },
-  { id: "intel", label: "AI Intelligence" },
+  { id: "world", label: "Explore" },
+  { id: "hunter", label: "HUNTER" },
+  { id: "guardian", label: "GUARDIAN" },
+  { id: "intel", label: "AI intelligence" },
+  { id: "paths", label: "Path review" },
 ];
 
 const ATTACKS: { kind: AttackKind; label: string; hint: string }[] = [
@@ -81,39 +90,80 @@ const EMPTY: State = {
   loginHistory: [],
 };
 
-export default function CommandCenter() {
+async function readBody<T>(response: Response): Promise<T> {
+  const data: unknown = await response.json().catch(() => null);
+  if (data === null) throw new Error("The server returned an empty response.");
+  return data as T;
+}
+
+async function readJson<T>(response: Response): Promise<T> {
+  const data = await readBody<unknown>(response);
+  if (!response.ok) {
+    const message =
+      data && typeof data === "object" && "error" in data && typeof data.error === "string"
+        ? data.error
+        : `Request failed (${response.status}). Please try again.`;
+    throw new Error(message);
+  }
+  return data as T;
+}
+
+export default function CommandCenter({ accountName }: { accountName: string }) {
+  const router = useRouter();
   const [state, setState] = useState<State>(EMPTY);
-  const [tab, setTab] = useState<Tab>("hunter");
+  const [tab, setTab] = useState<Tab>("world");
   const [busy, setBusy] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [adminAuthenticated, setAdminAuthenticated] = useState(false);
   const [adminSession, setAdminSession] = useState<AdminSessionMetadata | null>(null);
   const [adminAuthChecking, setAdminAuthChecking] = useState(true);
   const [authorized, setAuthorized] = useState(false);
+  const [authStatus, setAuthStatus] = useState<"loading" | "signed-out" | "signed-in" | "unconfigured">("loading");
+  const [authUsername, setAuthUsername] = useState("");
+  const [authPassword, setAuthPassword] = useState("");
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
   const [headerUrl, setHeaderUrl] = useState("");
   const [headerResult, setHeaderResult] = useState<HeaderCheckResult | null>(null);
   const [externalHeaderFindings, setExternalHeaderFindings] = useState<Finding[]>([]);
   const [headerError, setHeaderError] = useState<string | null>(null);
   const [headerBusy, setHeaderBusy] = useState(false);
+<<<<<<< HEAD
   const displayedInsight = headerResult?.insight ?? state.insight;
+=======
+  const [actionError, setActionError] = useState<string | null>(null);
+>>>>>>> ac20c1a (added ui changes)
   const root = useRef<HTMLDivElement>(null);
   const toastRef = useRef<HTMLDivElement>(null);
-  const scoreRingRef = useRef<SVGCircleElement>(null);
   const hasAnimatedTabRef = useRef(false);
   const animatedFindingIds = useRef(new Set<string>());
   const animatedEventIds = useRef(new Set<string>());
 
   const refresh = useCallback(async () => {
     const res = await fetch("/api/state", { cache: "no-store" });
-    const next = (await res.json()) as State;
+    const next = await readJson<State>(res);
     setState(next);
     return next;
   }, []);
 
   useEffect(() => {
-    refresh();
+    let active = true;
+    fetch("/api/auth/session", { cache: "no-store" })
+      .then(readJson<{ authenticated: boolean; configured: boolean }>)
+      .then(async (session) => {
+        if (!active) return;
+        setAuthStatus(!session.configured ? "unconfigured" : session.authenticated ? "signed-in" : "signed-out");
+        if (session.authenticated) await refresh();
+      })
+      .catch((error: unknown) => {
+        if (active) setActionError(error instanceof Error ? error.message : "Could not load HUNTERX session.");
+      });
+    return () => {
+      active = false;
+    };
   }, [refresh]);
 
+<<<<<<< HEAD
   useEffect(() => {
     let active = true;
     void fetch("/api/admin/session", { cache: "no-store" })
@@ -149,11 +199,54 @@ export default function CommandCenter() {
         return;
       }
 
+=======
+  const signIn = useCallback(async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setAuthBusy(true);
+    setAuthError(null);
+    try {
+      const response = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ username: authUsername, password: authPassword }),
+      });
+      await readJson<{ authenticated: boolean }>(response);
+      setAuthStatus("signed-in");
+      setAuthPassword("");
+      await refresh();
+    } catch (error) {
+      setAuthError(error instanceof Error ? error.message : "Sign-in failed.");
+    } finally {
+      setAuthBusy(false);
+    }
+  }, [authPassword, authUsername, refresh]);
+
+  const signOut = useCallback(async () => {
+    setAuthBusy(true);
+    setAuthError(null);
+    try {
+      const response = await fetch("/api/auth/logout", { method: "POST" });
+      if (!response.ok) throw new Error(`Sign-out failed (${response.status}).`);
+      setAuthStatus("signed-out");
+      setState(EMPTY);
+      router.replace("/");
+    } catch (error) {
+      setAuthError(error instanceof Error ? error.message : "Sign-out failed.");
+    } finally {
+      setAuthBusy(false);
+    }
+  }, [router]);
+
+  const post = useCallback(
+    async (body: Record<string, unknown>) => {
+      setActionError(null);
+>>>>>>> ac20c1a (added ui changes)
       const res = await fetch("/api/state", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
       });
+<<<<<<< HEAD
       const data = (await res.json()) as State & { error?: string };
       if (!res.ok) {
         if (res.status === 401) {
@@ -165,6 +258,24 @@ export default function CommandCenter() {
         return;
       }
       setState(data);
+=======
+      const next = await readJson<State>(res);
+      setState(next);
+      return next;
+    },
+    [],
+  );
+
+  const runAction = useCallback(
+    async (action: () => Promise<unknown>, successMessage?: string) => {
+      setActionError(null);
+      try {
+        await action();
+        if (successMessage) setToast(successMessage);
+      } catch (error) {
+        setActionError(error instanceof Error ? error.message : "The action failed. Please try again.");
+      }
+>>>>>>> ac20c1a (added ui changes)
     },
     [adminAuthenticated],
   );
@@ -190,6 +301,7 @@ export default function CommandCenter() {
     () => {
       const isTabChange = hasAnimatedTabRef.current;
       hasAnimatedTabRef.current = true;
+<<<<<<< HEAD
       if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
       gsap.fromTo(
         isTabChange ? ".hx-panel" : ".hx-header, .hx-panel, .hx-sim",
@@ -203,6 +315,21 @@ export default function CommandCenter() {
           clearProps: "transform,opacity,visibility",
         },
       );
+=======
+      const tl = gsap.timeline({ defaults: { ease: "power3.out" } });
+      const header = root.current?.querySelector(".hx-header");
+      const panels = root.current?.querySelectorAll(".hx-panel");
+      const simulator = root.current?.querySelector(".hx-sim");
+      if (!isTabChange && header) {
+        tl.from(header, { y: -18, autoAlpha: 0, duration: 0.5 });
+      }
+      if (panels?.length) {
+        tl.from(panels, { y: 14, autoAlpha: 0, duration: 0.4, stagger: 0.06 }, isTabChange ? 0 : "-=0.25");
+      }
+      if (!isTabChange && simulator) {
+        tl.from(simulator, { y: 40, autoAlpha: 0, duration: 0.5 }, "-=0.3");
+      }
+>>>>>>> ac20c1a (added ui changes)
     },
     { scope: root, dependencies: [tab], revertOnUpdate: true },
   );
@@ -268,24 +395,14 @@ export default function CommandCenter() {
       { y: 14, autoAlpha: 0 },
       { y: 0, autoAlpha: 1, duration: 0.3, ease: "power2.out" },
     );
+    const timeout = window.setTimeout(() => setToast(null), 4500);
+    return () => window.clearTimeout(timeout);
   }, [toast]);
-
-  useGSAP(
-    () => {
-      if (!scoreRingRef.current) return;
-      const circumference = 113.097;
-      gsap.to(scoreRingRef.current, {
-        strokeDashoffset: circumference * (1 - state.score / 100),
-        duration: 0.8,
-        ease: "power3.out",
-      });
-    },
-    { scope: root, dependencies: [state.score], revertOnUpdate: true },
-  );
 
   const launch = useCallback(
     async (kind: AttackKind) => {
       setBusy(kind);
+      setActionError(null);
       try {
         if (kind === "sqli") {
           const res = await fetch("/api/target/login", {
@@ -293,25 +410,34 @@ export default function CommandCenter() {
             headers: { "content-type": "application/json" },
             body: JSON.stringify({ username: "admin' OR '1'='1", password: "x" }),
           });
-          const data = await res.json();
+          const data = await readBody<{ pending?: boolean; blocked?: boolean; warning?: string }>(res);
+          if (!res.ok && res.status !== 401 && !data.pending && !data.blocked) {
+            throw new Error(`SQL injection simulation failed (${res.status}).`);
+          }
           setToast(
             data.pending
               ? "GUARDIAN held the SQL injection for admin approval."
               : data.blocked
                 ? "GUARDIAN blocked the SQL injection."
-                : "SQL injection succeeded — logged in as admin.",
+                : "Injection-like credentials were rejected; no access was granted.",
           );
         } else if (kind === "xss") {
           const res = await fetch(
             "/api/target/search?q=" + encodeURIComponent("<script>alert('xss')</script>"),
           );
-          const data = await res.json().catch(() => ({ blocked: false }));
+          const contentType = res.headers.get("content-type") ?? "";
+          const data = contentType.includes("application/json")
+            ? await readBody<{ pending?: boolean; blocked?: boolean }>(res)
+            : { pending: false, blocked: false };
+          if (!res.ok && !contentType.includes("application/json")) {
+            throw new Error(`XSS simulation failed (${res.status}).`);
+          }
           setToast(
             data.pending
               ? "GUARDIAN held the XSS payload for admin approval."
               : data.blocked
                 ? "GUARDIAN blocked the XSS payload."
-                : "XSS payload reflected in the search page.",
+                : "Markup-like search input was handled as text; no HTML was reflected.",
           );
         } else {
           let held = 0;
@@ -323,7 +449,10 @@ export default function CommandCenter() {
               headers: { "content-type": "application/json" },
               body: JSON.stringify({ username: "admin", password: `guess${i}` }),
             });
-            const data = await res.json();
+            const data = await readBody<{ pending?: boolean; blocked?: boolean }>(res);
+            if (!res.ok && !data.pending && !data.blocked && res.status !== 401) {
+              throw new Error(`Brute-force simulation failed (${res.status}).`);
+            }
             if (data.pending) held += 1;
             else if (data.blocked) {
               blocked += 1;
@@ -337,16 +466,23 @@ export default function CommandCenter() {
                 ? `GUARDIAN rate-limited ${rateLimited} brute-force request${rateLimited === 1 ? "" : "s"} with HTTP 429.`
               : blocked > 0
                 ? `GUARDIAN blocked ${blocked} brute-force request${blocked === 1 ? "" : "s"}.`
+<<<<<<< HEAD
                 : "Brute-force sent 6 password guesses — no lockout.",
+=======
+                : "Four invalid password guesses were rejected by the built-in target.",
+>>>>>>> ac20c1a (added ui changes)
           );
         }
-      } finally {
         const next = await refresh();
-        setBusy(null);
         const latest = next.events[0];
-        if (latest && !latest.ai) {
-          post({ action: "explain-event", eventId: latest.id });
-        }
+        setBusy(null);
+        if (latest && !latest.ai) void post({ action: "explain-event", eventId: latest.id }).catch((error: unknown) => {
+          setActionError(error instanceof Error ? error.message : "Could not load the AI event explanation.");
+        });
+      } catch (error) {
+        setActionError(error instanceof Error ? error.message : "The simulation request failed.");
+      } finally {
+        setBusy(null);
       }
     },
     [post, refresh],
@@ -354,6 +490,7 @@ export default function CommandCenter() {
 
   const runScan = useCallback(async () => {
     setBusy("scan");
+    setActionError(null);
     try {
       const settingsResponse = await fetch("/api/v2/settings", { cache: "no-store" });
       if (!settingsResponse.ok) throw new Error("Could not verify the Permission Passport.");
@@ -380,8 +517,14 @@ export default function CommandCenter() {
         return;
       }
       await post({ action: "scan" });
+<<<<<<< HEAD
     } catch {
       setToast("HUNTER could not complete its live probes. Check the app connection and try again.");
+=======
+      setToast("Local HUNTER control checks are up to date.");
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : "The HUNTER scan failed.");
+>>>>>>> ac20c1a (added ui changes)
     } finally {
       setBusy(null);
     }
@@ -400,6 +543,7 @@ export default function CommandCenter() {
       const response = await fetch("/api/hunter/headers", {
         method: "POST",
         headers: { "content-type": "application/json" },
+<<<<<<< HEAD
         body: JSON.stringify({ url }),
       });
       const data = (await response.json()) as HeaderCheckResult & { error?: string };
@@ -421,6 +565,14 @@ export default function CommandCenter() {
       ]);
     } catch {
       setHeaderError("Could not read the header-check response. Please try again.");
+=======
+        body: JSON.stringify({ url: headerUrl, authorized: true }),
+      });
+      const data = await readJson<HeaderCheckResult>(response);
+      setHeaderResult(data);
+    } catch (error) {
+      setHeaderError(error instanceof Error ? error.message : "Could not read the header-check response. Please try again.");
+>>>>>>> ac20c1a (added ui changes)
     } finally {
       setHeaderBusy(false);
     }
@@ -446,7 +598,7 @@ export default function CommandCenter() {
       "",
       `${state.score}/100`,
       "",
-      "## Vulnerabilities",
+      "## Recorded Checks",
       "",
       ...(findings.length === 0
         ? ["No findings recorded yet."]
@@ -493,16 +645,21 @@ export default function CommandCenter() {
     /mitigated|protected/i.test(finding.title);
 
   return (
+<<<<<<< HEAD
     <div ref={root} className="min-h-screen pb-56 sm:pb-32">
+=======
+    <div id="command-center" ref={root} className="hx-command min-h-screen pb-32">
+      <EarthBackdrop />
+>>>>>>> ac20c1a (added ui changes)
       <header className="hx-header sticky top-0 z-20 border-b border-[var(--line)] bg-[var(--bg)]/90 backdrop-blur">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-4 px-5 py-3">
           <div className="flex items-center gap-2.5">
-            <span className="grid h-9 w-9 place-items-center rounded-full bg-[#F3A51A] text-sm font-bold text-[#1a1206] shadow-[0_8px_18px_-10px_rgba(192,126,16,0.65)]">
-              H
+            <span className="hx-brand-mark" aria-hidden="true">
+              HX
             </span>
             <div className="leading-tight">
               <div className="text-sm font-semibold tracking-tight">HUNTERX</div>
-              <div className="text-[11px] text-[var(--muted)]">Command Center</div>
+              <div className="text-[11px] text-[var(--muted)]">Security operations</div>
             </div>
           </div>
 
@@ -520,6 +677,7 @@ export default function CommandCenter() {
             ))}
           </nav>
 
+<<<<<<< HEAD
           <div className="ml-auto flex items-center gap-2 sm:gap-3">
             <Link className="btn" href="/settings">
               Settings
@@ -538,43 +696,75 @@ export default function CommandCenter() {
             )}
             <div className="text-right leading-tight">
               <div className="text-[11px] text-[var(--muted)]">Security Score</div>
+=======
+          <div className="ml-auto flex items-center gap-3">
+            <div className="score-readout" aria-label={`Security score ${state.score} out of 100`}>
+              <span>Posture</span>
+              <strong style={{ color: scoreTone }}>{state.score}<small>/100</small></strong>
+>>>>>>> ac20c1a (added ui changes)
             </div>
-            <div className="relative h-14 w-14 score-ring" aria-label={`Security Score ${state.score} out of 100`}>
-              <svg className="-rotate-90" width="56" height="56" viewBox="0 0 56 56" aria-hidden="true">
-                <defs>
-                  <linearGradient id="score-gradient" x1="0" y1="0" x2="1" y2="1">
-                    <stop offset="0%" stopColor="#F59E0B" />
-                    <stop offset="100%" stopColor="#FDE68A" />
-                  </linearGradient>
-                </defs>
-                <circle cx="28" cy="28" r="18" fill="#FFFFFF" stroke="#E6E3DC" strokeWidth="5" />
-                <circle
-                  ref={scoreRingRef}
-                  cx="28"
-                  cy="28"
-                  r="18"
-                  fill="none"
-                  stroke="url(#score-gradient)"
-                  strokeWidth="5"
-                  strokeLinecap="round"
-                  strokeDasharray="113.097"
-                  strokeDashoffset="113.097"
-                />
-              </svg>
-              <div className="absolute inset-0 grid place-items-center text-center">
-                <div className="mono text-sm font-bold leading-none" style={{ color: scoreTone }}>
-                  {state.score}
-                  <span className="mt-1 block text-[8px] font-medium text-[var(--muted)]">/100</span>
-                </div>
+            {authStatus === "signed-in" ? (
+              <div className="flex items-center gap-2">
+                <span className="max-w-32 truncate text-[11px] text-[var(--muted)]" title={accountName}>{accountName}</span>
+                <button className="btn" type="button" onClick={signOut} disabled={authBusy}>
+                  {authBusy ? "Signing out…" : "Sign out"}
+                </button>
               </div>
-            </div>
+            ) : authStatus === "signed-out" ? (
+              <form onSubmit={signIn} className="flex flex-wrap items-center gap-2">
+                <label className="sr-only" htmlFor="admin-username">Admin username</label>
+                <input
+                  id="admin-username"
+                  type="text"
+                  autoComplete="username"
+                  maxLength={128}
+                  required
+                  value={authUsername}
+                  onChange={(event) => setAuthUsername(event.target.value)}
+                  placeholder="Admin username"
+                  className="w-36 rounded-full border border-[var(--line)] bg-white px-3 py-2 text-xs"
+                />
+                <label className="sr-only" htmlFor="admin-password">Admin password</label>
+                <input
+                  id="admin-password"
+                  type="password"
+                  autoComplete="current-password"
+                  maxLength={1024}
+                  required
+                  value={authPassword}
+                  onChange={(event) => setAuthPassword(event.target.value)}
+                  placeholder="Admin password"
+                  className="w-36 rounded-full border border-[var(--line)] bg-white px-3 py-2 text-xs"
+                />
+                <button className="btn btn-primary" type="submit" disabled={authBusy}>
+                  {authBusy ? "Signing in…" : "Sign in"}
+                </button>
+              </form>
+            ) : authStatus === "unconfigured" ? (
+              <span className="max-w-48 text-right text-[11px] text-[var(--danger)]" role="status">
+                Admin authentication is not configured
+              </span>
+            ) : null}
           </div>
         </div>
       </header>
+      {authError && (
+        <div className="hx-action-error" role="alert">
+          <span>{authError}</span>
+          <button type="button" onClick={() => setAuthError(null)} aria-label="Dismiss sign-in error">×</button>
+        </div>
+      )}
+      {actionError && (
+        <div className="hx-action-error" role="alert">
+          <span>{actionError}</span>
+          <button type="button" onClick={() => setActionError(null)} aria-label="Dismiss error">×</button>
+        </div>
+      )}
 
-      <main className="mx-auto max-w-6xl px-5 py-6">
+      <main className={tab === "world" || tab === "paths" ? "experience-main" : "mx-auto max-w-6xl px-5 py-6"}>
+        {(tab !== "world" && tab !== "paths") && (
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <div className="workflow-pill" aria-label="Closed-loop workflow: Scan, AI Explain, GUARDIAN Defend">
+          <div className="workflow-pill" aria-label="Workflow: HUNTER scan, AI explanation, GUARDIAN virtual protection">
             {[
               { label: "1. Scan", complete: scanComplete, active: activeWorkflowStep === 0, icon: "scan" },
               { label: "2. AI Explain", complete: aiComplete, active: activeWorkflowStep === 1, icon: "ai" },
@@ -632,20 +822,39 @@ export default function CommandCenter() {
               <strong>Security posture</strong>
               <span className="posture-detail">
                 {guardianComplete
-                  ? `${state.rules.length} GUARDIAN protection ${state.rules.length === 1 ? "rule" : "rules"} active`
-                  : "No GUARDIAN rules deployed yet"}
+                  ? `${state.rules.length} GUARDIAN virtual ${state.rules.length === 1 ? "rule" : "rules"} active on demo routes`
+                  : "No GUARDIAN virtual rules active on demo routes"}
               </span>
             </span>
           </div>
         </div>
+        )}
+        {tab === "world" && (
+          <ExperienceView
+            state={state}
+            view="world"
+            onOpenHunter={() => setTab("hunter")}
+            onOpenPaths={() => setTab("paths")}
+            onOpenGuardian={() => setTab("guardian")}
+          />
+        )}
+        {tab === "paths" && (
+          <ExperienceView
+            state={state}
+            view="paths"
+            onOpenHunter={() => setTab("hunter")}
+            onOpenPaths={() => setTab("paths")}
+            onOpenGuardian={() => setTab("guardian")}
+          />
+        )}
         {tab === "hunter" && (
           <section className="grid items-stretch gap-4 md:grid-cols-[1.1fr_0.9fr]">
             <div className="hx-panel panel p-6">
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <h1 className="text-xl font-semibold tracking-tight">Scan your targets</h1>
+                  <h1 className="text-xl font-semibold tracking-tight">Review local security checks</h1>
                   <p className="mt-1.5 max-w-md text-sm text-[var(--muted)]">
-                    HUNTER checks the built-in endpoints for SQL injection, XSS and weak headers, then writes a plain-English fix report.
+                    HUNTER records seeded control-test scenarios for the built-in demo endpoints. It does not probe external applications.
                   </p>
                 </div>
                 <Image
@@ -886,15 +1095,15 @@ export default function CommandCenter() {
                       height={180}
                       className="hx-ambient-rings h-auto w-52 max-w-full rounded-2xl"
                     />
-                    <h3 className="mt-2 text-base font-semibold tracking-tight">Your first scan starts here</h3>
+                    <h3 className="mt-2 text-base font-semibold tracking-tight">Your local checks start here</h3>
                     <p className="mt-1 max-w-xs text-xs leading-relaxed text-[var(--muted)]">
-                      No scan yet. Run HUNTER to discover risks and get clear next steps.
+                      No checks recorded yet. Run HUNTER to review the built-in control scenarios.
                     </p>
                   </div>
                   <div className="mt-5 grid gap-2 sm:grid-cols-3">
                     {[
                       { number: "01", title: "Confirm access", detail: "Verify you own the target" },
-                      { number: "02", title: "Run HUNTER", detail: "Check endpoints and headers" },
+                      { number: "02", title: "Run HUNTER", detail: "Review local control scenarios" },
                       { number: "03", title: "Deploy a rule", detail: "Push a fix to GUARDIAN" },
                     ].map((step) => (
                       <div key={step.number} className="rounded-xl border border-[var(--line)] bg-white/80 p-3">
@@ -945,6 +1154,7 @@ export default function CommandCenter() {
                           ? f.fix
                           : state.insight?.fixes[f.title] ?? f.fix}
                       </p>
+<<<<<<< HEAD
                       {f.id.startsWith("external-header:") ? (
                         <span className="mt-3 inline-flex cursor-not-allowed rounded-full border border-sky-200 bg-sky-50 px-3 py-1.5 text-[11px] font-medium text-sky-800">
                           External target (advisory only)
@@ -958,6 +1168,18 @@ export default function CommandCenter() {
                           {isRuleActive(f) ? "Rule active in GUARDIAN" : "Push rule to GUARDIAN"}
                         </button>
                       )}
+=======
+                      <button
+                        className="btn mt-3"
+                        onClick={() => runAction(
+                          () => post({ action: "push-rule", findingId: f.id }),
+                          "Virtual patch activated for the built-in demo endpoint.",
+                        )}
+                        disabled={f.pushed}
+                      >
+                        {f.pushed ? "Rule pushed to GUARDIAN" : "Push rule to GUARDIAN"}
+                      </button>
+>>>>>>> ac20c1a (added ui changes)
                     </li>
                   ))}
                 </ul>
@@ -969,20 +1191,26 @@ export default function CommandCenter() {
         {tab === "guardian" && (
           <section className="grid gap-4 md:grid-cols-[0.9fr_1.1fr]">
             <div className="hx-panel panel p-6">
-              <h1 className="text-xl font-semibold tracking-tight">GUARDIAN Live WAF</h1>
+              <h1 className="text-xl font-semibold tracking-tight">GUARDIAN request monitor</h1>
               <p className="mt-1.5 text-sm text-[var(--muted)]">
-                Watch requests as they arrive and decide how attacks are handled.
+                Review local requests and virtual patches for the built-in demo targets. No external WAF is connected.
               </p>
               <div className="mt-4 flex gap-2">
                 <button
                   className={`btn ${state.mode === "auto" ? "btn-primary" : ""}`}
-                  onClick={() => post({ action: "mode", mode: "auto" })}
+                  onClick={() => runAction(
+                    () => post({ action: "mode", mode: "auto" }),
+                    "GUARDIAN set to auto-block for the built-in demo routes.",
+                  )}
                 >
                   Auto-Block
                 </button>
                 <button
                   className={`btn ${state.mode === "approval" ? "btn-primary" : ""}`}
-                  onClick={() => post({ action: "mode", mode: "approval" })}
+                  onClick={() => runAction(
+                    () => post({ action: "mode", mode: "approval" }),
+                    "GUARDIAN set to admin approval for the built-in demo routes.",
+                  )}
                 >
                   Admin Approval
                 </button>
@@ -994,7 +1222,7 @@ export default function CommandCenter() {
                 </button>
               </div>
               <div className="mt-4 text-xs text-[var(--muted)]">
-                Active rules: <span className="mono text-[var(--text)]">{state.rules.length}</span>
+                Active virtual rules on demo endpoints: <span className="mono text-[var(--text)]">{state.rules.length}</span>
               </div>
               {state.rules.length === 0 ? (
                 <p className="mt-2 text-xs text-[var(--muted)]">
@@ -1022,7 +1250,7 @@ export default function CommandCenter() {
                         <div className="mt-2 flex items-center justify-between text-xs">
                           <span className="text-[var(--muted)]">Source</span>
                           <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-1 text-[10px] font-medium text-amber-800">
-                            HUNTER AI
+                            HUNTERX virtual patch
                           </span>
                         </div>
                       </li>
@@ -1048,13 +1276,19 @@ export default function CommandCenter() {
                         <div className="mt-2 flex flex-wrap gap-2">
                           <button
                             className="btn btn-danger"
-                            onClick={() => post({ action: "approve-block", eventId: event.id })}
+                            onClick={() => runAction(
+                              () => post({ action: "approve-block", eventId: event.id }),
+                              "Request marked blocked by an administrator.",
+                            )}
                           >
                             Approve Block
                           </button>
                           <button
                             className="btn"
-                            onClick={() => post({ action: "allow-once", eventId: event.id })}
+                            onClick={() => runAction(
+                              () => post({ action: "allow-once", eventId: event.id }),
+                              "Held request allowed once through the demo handler.",
+                            )}
                           >
                             Allow Once
                           </button>
@@ -1070,10 +1304,16 @@ export default function CommandCenter() {
                   {state.pending.map((p) => (
                     <div key={p.id} className="flex items-center gap-2 rounded-lg border border-[var(--line)] bg-[var(--panel-2)] p-2.5">
                       <span className="mono flex-1 truncate text-[11px]">{p.rule}</span>
-                      <button className="btn" onClick={() => post({ action: "approve", pendingId: p.id })}>
+                      <button className="btn" onClick={() => runAction(
+                        () => post({ action: "approve", pendingId: p.id }),
+                        "Virtual patch approved for the demo routes.",
+                      )}>
                         Approve
                       </button>
-                      <button className="btn btn-danger" onClick={() => post({ action: "reject", pendingId: p.id })}>
+                      <button className="btn btn-danger" onClick={() => runAction(
+                        () => post({ action: "reject", pendingId: p.id }),
+                        "Virtual patch proposal rejected.",
+                      )}>
                         Reject
                       </button>
                     </div>
@@ -1083,15 +1323,15 @@ export default function CommandCenter() {
             </div>
 
             <div className="hx-panel panel p-6">
-              <h2 className="text-sm font-semibold">Live request log</h2>
+              <h2 className="text-sm font-semibold">Request log</h2>
               {state.events.length === 0 ? (
                 <div className="mt-3 rounded-2xl border border-[var(--line)] bg-gradient-to-br from-white to-[#f2faf5] p-4">
                   <div className="flex items-center justify-between gap-3">
                     <span className="inline-flex items-center gap-2 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800">
                       <span className="hx-active-status-dot" aria-hidden="true" />
-                      Armed &amp; Monitoring
+                      Ready for local demo requests
                     </span>
-                    <span className="text-[10px] font-medium uppercase tracking-[0.12em] text-[var(--muted)]">GUARDIAN WAF</span>
+                    <span className="text-[10px] font-medium uppercase tracking-[0.12em] text-[var(--muted)]">GUARDIAN demo protection</span>
                   </div>
                   <Image
                     src="/images/guardian-shield.svg"
@@ -1102,7 +1342,7 @@ export default function CommandCenter() {
                     className="hx-ambient-rings mx-auto mt-4 h-auto w-56 max-w-full rounded-2xl"
                   />
                   <p className="mx-auto mt-3 max-w-sm text-center text-sm leading-relaxed text-[var(--muted)]">
-                    Nothing yet. Use the Attack Simulator below to send a test attack.
+                    No local request events yet. Use the simulator below to send a test request to a built-in demo target.
                   </p>
                 </div>
               ) : (
@@ -1216,6 +1456,7 @@ export default function CommandCenter() {
         )}
       </main>
 
+<<<<<<< HEAD
       <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30">
         <div className="mx-auto max-w-6xl px-5">
           <div className="hx-sim pointer-events-auto mb-6 flex w-full flex-wrap items-center gap-3 rounded-2xl border border-[#e6e3dc] bg-[#fffdf9] px-6 py-4 shadow-[0_1px_2px_rgba(24,24,27,0.04),0_10px_28px_-14px_rgba(24,24,27,0.09)]">
@@ -1238,8 +1479,35 @@ export default function CommandCenter() {
               Reset
             </button>
           </div>
+=======
+      {tab === "guardian" && (
+      <div className="hx-sim fixed inset-x-0 bottom-0 z-30 border-t border-[var(--line)] bg-[var(--panel)]/95 backdrop-blur">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-3 py-3 px-5 sm:pl-32">
+          <div className="mr-1">
+            <div className="text-xs font-semibold">Built-in attack simulator</div>
+            <div className="text-[11px] text-[var(--muted)]">Simulated requests · local demo targets only</div>
+          </div>
+          {ATTACKS.map((a) => (
+            <button
+              key={a.kind}
+              className="btn btn-danger"
+              title={a.hint}
+              onClick={() => launch(a.kind)}
+              disabled={busy === a.kind}
+            >
+              {busy === a.kind ? "Sending…" : a.label}
+            </button>
+          ))}
+          <button className="btn ml-auto" onClick={() => runAction(
+            () => post({ action: "reset" }),
+            "Local demo state reset.",
+          )}>
+            Reset
+          </button>
+>>>>>>> ac20c1a (added ui changes)
         </div>
       </div>
+      )}
 
       {toast && (
         <div

@@ -2,8 +2,9 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "HUNTERX — Command Center",
-  description: "Free, zero-Docker AI cybersecurity platform.",
+  title: "HUNTERX — A living network",
+  description: "Trace application paths, inspect HUNTER findings, and review GUARDIAN virtual patches.",
+  referrer: "strict-origin-when-cross-origin",
 };
 
 export default function RootLayout({

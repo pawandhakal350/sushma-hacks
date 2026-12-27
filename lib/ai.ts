@@ -1,4 +1,4 @@
-import { askGemini } from "./gemini";
+import { askGemini } from "./gemini.ts";
 import type { AttackEvent, Finding } from "./store";
 import { getV2Config } from "./v2-config";
 
@@ -9,9 +9,7 @@ export type ScanInsight = {
 };
 
 function staticSummary(findings: Finding[]): string {
-  const critical = findings.filter((f) => f.severity === "critical").length;
-  const high = findings.filter((f) => f.severity === "high").length;
-  return `HUNTER found ${findings.length} issues (${critical} critical, ${high} high). Fix the critical SQL injection first, then escape output and add security headers.`;
+  return `HUNTER recorded ${findings.length} built-in control-test scenarios. These seeded local checks are not results from a live or external scan.`;
 }
 
 function parseJson(raw: string): Record<string, unknown> | null {

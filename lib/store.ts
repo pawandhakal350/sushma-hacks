@@ -14,6 +14,10 @@ export type AttackEvent = {
   status: "pending" | "blocked" | "passed";
   at: number;
   note: string;
+<<<<<<< HEAD
+=======
+  replay?: { username: string } | { query: string };
+>>>>>>> ac20c1a (added ui changes)
   ai?: string;
 };
 
@@ -74,6 +78,7 @@ export type State = {
   insight?: ScanInsight;
 };
 
+<<<<<<< HEAD
 const LOGIN_FAILURE_LIMIT = 5;
 const LOGIN_FAILURE_WINDOW_MS = 30_000;
 const ADMIN_LOGIN_FAILURE_LIMIT = 10;
@@ -383,18 +388,55 @@ export function getState(): State {
       loadedStateWasSanitized = false;
       persistState();
     }
+=======
+const g = globalThis as unknown as { __hunterx?: State; __hunterxWorkspaces?: Map<string, State> };
+
+function workspaceStates(): Map<string, State> {
+  if (!g.__hunterxWorkspaces) {
+    g.__hunterxWorkspaces = new Map();
+    if (g.__hunterx) g.__hunterxWorkspaces.set("default", g.__hunterx);
   }
-  const s = g.__hunterx;
+  return g.__hunterxWorkspaces;
+}
+
+export function getState(workspaceId = "default"): State {
+  const states = workspaceStates();
+  if (!states.has(workspaceId)) {
+    states.set(workspaceId, {
+      score: 42,
+      events: [],
+      findings: [],
+      mode: "auto",
+      pending: [],
+      pendingApprovals: [],
+      allowedOnce: [],
+      scans: [],
+      rules: [],
+    });
+>>>>>>> ac20c1a (added ui changes)
+  }
+  const s = states.get(workspaceId)!;
   s.pendingApprovals ??= [];
   s.allowedOnce ??= [];
   s.adminSession ??= null;
   s.loginHistory ??= [];
   for (const event of s.events) {
     event.status ??= event.blocked ? "blocked" : "passed";
+    if (event.endpoint === "/api/target/login") {
+      const legacyReplay = event.replay as ({ username?: string; password?: string } | { query: string }) | undefined;
+      const username = legacyReplay && "username" in legacyReplay && typeof legacyReplay.username === "string"
+        ? legacyReplay.username
+        : "";
+      const safePayload = username ? `${username} [password redacted]` : "Login attempt [password redacted]";
+      if (event.payload !== safePayload) event.ai = undefined;
+      event.payload = safePayload;
+      event.replay = username ? { username } : undefined;
+    }
   }
   return s;
 }
 
+<<<<<<< HEAD
 export function getAdminVisibleState(authenticated: boolean): State {
   const state = getState();
   return authenticated ? state : { ...state, events: [], pendingApprovals: [] };
@@ -402,6 +444,14 @@ export function getAdminVisibleState(authenticated: boolean): State {
 
 export function adjustScore(delta: number) {
   const s = getState();
+=======
+export function setWorkspaceState(workspaceId: string, state: State): void {
+  workspaceStates().set(workspaceId, state);
+}
+
+export function adjustScore(delta: number, workspaceId = "default") {
+  const s = getState(workspaceId);
+>>>>>>> ac20c1a (added ui changes)
   s.score = Math.max(0, Math.min(100, s.score + delta));
   persistState();
 }
@@ -452,8 +502,9 @@ export function clearAdminSession(sessionId?: string): boolean {
 export function recordEvent(
   event: Omit<AttackEvent, "id" | "at" | "status"> & { status?: AttackEvent["status"] },
   existingEventId?: string,
+  workspaceId = "default",
 ): AttackEvent {
-  const s = getState();
+  const s = getState(workspaceId);
   const status = event.status ?? (event.blocked ? "blocked" : "passed");
   const existing = existingEventId
     ? s.events.find((item) => item.id === existingEventId)
@@ -484,7 +535,7 @@ export function recordEvent(
     s.pendingApprovals.unshift({ eventId: full.id, at: full.at });
     s.pendingApprovals = s.pendingApprovals.slice(0, 60);
   } else {
-    adjustScore(status === "blocked" ? 2 : -3);
+    adjustScore(status === "blocked" ? 2 : -3, workspaceId);
   }
   persistState();
   return full;
@@ -493,8 +544,9 @@ export function recordEvent(
 export function resolvePendingApproval(
   eventId: string,
   status: "blocked" | "passed",
+  workspaceId = "default",
 ): AttackEvent | null {
-  const s = getState();
+  const s = getState(workspaceId);
   const event = s.events.find((item) => item.id === eventId);
   if (
     !event ||
@@ -512,13 +564,17 @@ export function resolvePendingApproval(
     status === "blocked"
       ? "An administrator approved blocking this held request."
       : "An administrator allowed this held request once.";
+<<<<<<< HEAD
   adjustScore(status === "blocked" ? 2 : -3);
   persistState();
+=======
+  adjustScore(status === "blocked" ? 2 : -3, workspaceId);
+>>>>>>> ac20c1a (added ui changes)
   return event;
 }
 
-export function authorizePendingApproval(eventId: string): boolean {
-  const s = getState();
+export function authorizePendingApproval(eventId: string, workspaceId = "default"): boolean {
+  const s = getState(workspaceId);
   const event = s.events.find((item) => item.id === eventId);
   if (
     !event ||
@@ -532,6 +588,7 @@ export function authorizePendingApproval(eventId: string): boolean {
   return true;
 }
 
+<<<<<<< HEAD
 export function rememberAllowedOnceLoginReplay(
   eventId: string,
   username: string,
@@ -557,6 +614,10 @@ export function getAllowedOnceLoginReplay(
 
 export function consumeAllowedOnce(eventId: string, endpoint: string, payload: string): boolean {
   const s = getState();
+=======
+export function consumeAllowedOnce(eventId: string, endpoint: string, payload: string, workspaceId = "default"): boolean {
+  const s = getState(workspaceId);
+>>>>>>> ac20c1a (added ui changes)
   const event = s.events.find((item) => item.id === eventId);
   if (
     !s.allowedOnce.includes(eventId) ||
@@ -573,6 +634,7 @@ export function consumeAllowedOnce(eventId: string, endpoint: string, payload: s
     return false;
   }
   s.allowedOnce = s.allowedOnce.filter((id) => id !== eventId);
+<<<<<<< HEAD
   persistState();
   return resolvePendingApproval(eventId, "passed") !== null;
 }
@@ -580,6 +642,13 @@ export function consumeAllowedOnce(eventId: string, endpoint: string, payload: s
 export function guardianDecision(payload: string): "allow" | "block" | "pending" {
   const s = getState();
   const normalized = normalizeEncodedPayload(payload);
+=======
+  return resolvePendingApproval(eventId, "passed", workspaceId) !== null;
+}
+
+export function guardianDecision(payload: string, workspaceId = "default"): "allow" | "block" | "pending" {
+  const s = getState(workspaceId);
+>>>>>>> ac20c1a (added ui changes)
   const matchesRule = s.rules.some((rule) => {
     try {
       const pattern = new RegExp(rule, "i");

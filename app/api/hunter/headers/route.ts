@@ -1,7 +1,14 @@
+<<<<<<< HEAD
 import { NextResponse } from "next/server";
 import { checkExternalHeaders, HeaderCheckError } from "@/lib/external-headers";
 import { askGemini } from "@/lib/gemini";
 import { getV2Config } from "@/lib/v2-config";
+=======
+const NextResponse = Response;
+import { isAuthenticatedRequest, isSameOriginRequest } from "../../../../lib/auth.ts";
+import { isRecord, readJsonBody } from "../../../../lib/http.ts";
+import { checkExternalHeaders, HeaderCheckError } from "../../../../lib/external-headers.ts";
+>>>>>>> ac20c1a (added ui changes)
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -50,25 +57,30 @@ async function check(url: unknown) {
 }
 
 export async function GET(request: Request) {
-  return check(new URL(request.url).searchParams.get("url"));
+  if (!isAuthenticatedRequest(request)) {
+    return NextResponse.json({ error: "Authentication required." }, { status: 401 });
+  }
+  const params = new URL(request.url).searchParams;
+  if (params.get("authorized") !== "true") {
+    return NextResponse.json({ error: "Confirm authorization for this website." }, { status: 403 });
+  }
+  return check(params.get("url"));
 }
 
 export async function POST(request: Request) {
-  const contentLength = Number(request.headers.get("content-length"));
-  if (Number.isFinite(contentLength) && contentLength > 4096) {
-    return NextResponse.json({ error: "Request body is too large." }, { status: 413 });
+  if (!isSameOriginRequest(request)) {
+    return NextResponse.json({ error: "Request origin is not allowed." }, { status: 403 });
+  }
+  if (!isAuthenticatedRequest(request)) {
+    return NextResponse.json({ error: "Authentication required." }, { status: 401 });
   }
 
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ error: "Send a JSON body containing a URL." }, { status: 400 });
+  const parsed = await readJsonBody(request, 4096);
+  if (!parsed.ok) {
+    return NextResponse.json({ error: parsed.error }, { status: parsed.status });
   }
-
-  const url =
-    body && typeof body === "object" && "url" in body
-      ? (body as { url: unknown }).url
-      : undefined;
-  return check(url);
+  if (!isRecord(parsed.value) || parsed.value.authorized !== true) {
+    return NextResponse.json({ error: "Confirm authorization for this website." }, { status: 403 });
+  }
+  return check(parsed.value.url);
 }
