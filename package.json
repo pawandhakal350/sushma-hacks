@@ -6,13 +6,8 @@
     "dev": "next dev --webpack",
     "build": "next build",
     "start": "next start",
-<<<<<<< HEAD
     "test": "node --test lib/*.test.mjs",
     "lint": "next lint"
-=======
-    "lint": "next lint",
-    "test": "node --test lib/*.test.mjs"
->>>>>>> ac20c1a (added ui changes)
   },
   "dependencies": {
     "@gsap/react": "^2.1.2",
