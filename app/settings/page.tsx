@@ -243,41 +243,65 @@ export default function SettingsPage() {
   }
 
   return (
-    <main
-      className="min-h-screen"
-      style={{
-        backgroundImage:
-          "radial-gradient(circle at 85% 0%, rgba(240,160,32,0.09), transparent 28%), repeating-linear-gradient(0deg, rgba(230,227,220,0.18) 0, rgba(230,227,220,0.18) 1px, transparent 1px, transparent 32px)",
-      }}
-      data-grid-density={config?.appearance.gridDensity ?? "comfortable"}
-    >
-      <header className="sticky top-0 z-20 border-b border-[var(--line)] bg-[var(--bg)]/95 backdrop-blur">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-3 px-5 py-3">
-          <Link href="/" className="flex items-center gap-2.5 rounded-full focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#f0a020]">
-            <span className="grid h-9 w-9 place-items-center rounded-full bg-[#f0a020] text-sm font-bold text-[#18181b]">
-              H
+    <main className="hx-app-shell hx-settings-shell" data-grid-density={config?.appearance.gridDensity ?? "comfortable"}>
+      <aside className="hx-sidebar">
+        <Link href="/" className="hx-brand">
+          <svg className="h-8 w-8" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+            <rect x="1" y="1" width="34" height="34" rx="10" fill="#18181b" />
+            <path d="M18 6.5 28 10v7.4c0 6.1-3.9 10.5-10 13.3-6.1-2.8-10-7.2-10-13.3V10l10-3.5Z" stroke="#f0a020" strokeWidth="1.5" />
+            <circle cx="18" cy="17.5" r="5.2" stroke="#fffdf9" strokeWidth="1.3" />
+            <path d="M18 12.3v10.4M12.8 17.5h10.4M18 17.5l5-5" stroke="#fffdf9" strokeWidth="1.1" strokeLinecap="round" />
+            <circle cx="23" cy="12.5" r="1.5" fill="#f0a020" />
+          </svg>
+          <span className="min-w-0">
+            <span className="hx-brand-name block">HUNTERX</span>
+            <span className="hx-version">v2.0 Enterprise</span>
+          </span>
+        </Link>
+        <div className="hx-nav-heading">WORKSPACE</div>
+        <nav className="hx-nav" aria-label="Workspace navigation">
+          <Link href="/" className="hx-nav-item"><svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><rect x="3.5" y="4" width="7" height="7" rx="1.5" /><rect x="13.5" y="4" width="7" height="7" rx="1.5" /><rect x="3.5" y="14" width="7" height="6" rx="1.5" /><rect x="13.5" y="14" width="7" height="6" rx="1.5" /></svg><span>Overview &amp; Scanner</span></Link>
+          <Link href="/#guardian" className="hx-nav-item"><svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 3 20 6.5v5.2c0 4.5-3.2 7.6-8 9.8-4.8-2.2-8-5.3-8-9.8V6.5L12 3Z" /><path d="m8.5 12.3 2.2 2.2 4.8-5" /></svg><span>GUARDIAN WAF &amp; Traffic</span></Link>
+          <Link href="/#external-header-inspector" className="hx-nav-item"><svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m15.5 15.5 5 5M4 10.5h13" /></svg><span>External Domain Audit</span></Link>
+          <Link href="/settings" className="hx-nav-item is-active" aria-current="page"><svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M19 13.5a7.3 7.3 0 0 0 0-3l1.6-1.2-1.6-2.8-1.9.6a7.3 7.3 0 0 0-2.6-1.5L14.2 3h-3.4l-.3 2.6a7.3 7.3 0 0 0-2.6 1.5L6 6.5 4.4 9.3 6 10.5a7.3 7.3 0 0 0 0 3l-1.6 1.2L6 17.5l1.9-.6a7.3 7.3 0 0 0 2.6 1.5l.3 2.6h3.4l.3-2.6a7.3 7.3 0 0 0 2.6-1.5l1.9.6 1.6-2.8L19 13.5Z" /></svg><span>Platform Settings</span></Link>
+        </nav>
+        <div className="hx-sidebar-bottom">
+          <div className="hx-passport">
+            <div className="hx-passport-title"><span className="hx-status-dot" />Permission Passport</div>
+            <div className="hx-passport-scope"><span>Scope</span><code>{config?.passport.authorizedDomain ?? "localhost:3000"}</code></div>
+            <div className="hx-passport-scope"><span>Rate limit</span><code>{config?.passport.rateLimitRpm ?? 60} RPM</code></div>
+            <div className="hx-passport-state"><span className="hx-status-dot" />{config?.passport.active ? "Passport Active" : "Passport Inactive"}</div>
+          </div>
+          <div className="hx-operator">
+            <span className="hx-avatar" aria-hidden="true">SA</span>
+            <span className="min-w-0 flex-1">
+              <span className="hx-operator-name">{session?.operatorName ?? "Operator"}</span>
+              <span className="hx-operator-role">{authenticated ? "Workspace admin" : "Read-only access"}</span>
             </span>
-            <span className="leading-tight">
-              <span className="block text-sm font-semibold tracking-tight text-[var(--text)]">HUNTERX</span>
-              <span className="block text-[11px] text-[var(--muted)]">Settings</span>
-            </span>
-          </Link>
-          <nav className="ml-auto flex items-center gap-2" aria-label="Workspace navigation">
-            <Link href="/" className="btn">Command Center</Link>
             {authenticated ? (
-              <button className="btn" type="button" onClick={signOut} disabled={saving}>
-                Sign out
-              </button>
+              <button className="hx-signout" type="button" onClick={signOut} disabled={saving}>Sign out</button>
             ) : (
-              <span className="rounded-full border border-[#e6e3dc] bg-[#fffdf9] px-3 py-2 text-xs text-[var(--muted)]">
-                Read only
-              </span>
+              <Link className="hx-signin" href="/login?next=%2Fsettings">Sign in</Link>
             )}
-          </nav>
+          </div>
+        </div>
+      </aside>
+      <div className="hx-workspace">
+      <header className="hx-topbar">
+        <div className="hx-topbar-left">
+          <div className="hx-breadcrumb"><span>Workspace</span><span aria-hidden="true">/</span><strong>Platform Settings</strong></div>
+        </div>
+        <div className="hx-topbar-actions">
+          <span className="hx-engine-status"><span className="hx-status-dot" /> Configuration {config ? "Loaded" : "Unavailable"}</span>
+          {authenticated ? (
+            <button className="btn" type="button" onClick={signOut} disabled={saving}>Sign out</button>
+          ) : (
+            <Link href="/login?next=%2Fsettings" className="btn btn-primary">Admin sign in</Link>
+          )}
         </div>
       </header>
 
-      <div className="mx-auto max-w-6xl px-5 pb-16 pt-8 sm:pt-12">
+      <div className="hx-main hx-settings-main hx-settings-content">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div className="max-w-2xl">
             <h1 className="text-3xl font-semibold tracking-tight text-[var(--text)] sm:text-4xl">
@@ -800,6 +824,7 @@ export default function SettingsPage() {
             )}
           </form>
         )}
+      </div>
       </div>
     </main>
   );

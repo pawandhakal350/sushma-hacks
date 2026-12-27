@@ -81,24 +81,41 @@ export default function AdminLoginPage() {
   const showDevelopmentHint = process.env.NODE_ENV !== "production";
 
   return (
-    <main className="relative grid min-h-screen place-items-center overflow-hidden px-5 py-10">
-      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_0%,rgba(240,160,32,0.12),transparent_38%)]" />
-      <div className="relative w-full max-w-md">
+    <main className="hx-auth-layout">
+      <section className="hx-auth-branding">
         <Link
           href="/"
-          className="mb-6 inline-flex items-center gap-2.5 rounded-full focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#f0a020]"
+          className="hx-auth-brand focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#f0a020]"
         >
-          <span className="grid h-9 w-9 place-items-center rounded-full bg-[#f0a020] text-sm font-bold text-[#18181b]">
-            H
-          </span>
-          <span className="leading-tight">
-            <span className="block text-sm font-semibold tracking-tight text-[var(--text)]">
-              HUNTERX
-            </span>
-            <span className="block text-[11px] text-[var(--muted)]">Command Center</span>
+          <svg className="h-9 w-9" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+            <rect x="1" y="1" width="34" height="34" rx="10" fill="#18181b" />
+            <path d="M18 6.5 28 10v7.4c0 6.1-3.9 10.5-10 13.3-6.1-2.8-10-7.2-10-13.3V10l10-3.5Z" stroke="#f0a020" strokeWidth="1.5" />
+            <circle cx="18" cy="17.5" r="5.2" stroke="#fffdf9" strokeWidth="1.3" />
+            <path d="M18 12.3v10.4M12.8 17.5h10.4M18 17.5l5-5" stroke="#fffdf9" strokeWidth="1.1" strokeLinecap="round" />
+            <circle cx="23" cy="12.5" r="1.5" fill="#f0a020" />
+          </svg>
+          <span>
+            <strong>HUNTERX</strong>
+            <small>Security Command Center</small>
           </span>
         </Link>
 
+        <div className="hx-auth-message">
+          <h1>Secure the path from finding to fix.</h1>
+          <p>
+            Review authorized scans, deploy virtual patches, and inspect GUARDIAN traffic from a single local security workspace.
+          </p>
+          <div className="hx-auth-capabilities">
+            <span><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m4 10 4 4 8-8" /></svg>Permission-bound target scanning</span>
+            <span><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m4 10 4 4 8-8" /></svg>GUARDIAN WAF enforcement</span>
+            <span><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m4 10 4 4 8-8" /></svg>Local operator session controls</span>
+          </div>
+        </div>
+        <p className="hx-auth-footnote">Admin credentials are exchanged for an HttpOnly session cookie and never stored in browser storage.</p>
+      </section>
+
+      <div className="hx-auth-form-wrap">
+      <div className="hx-auth-form">
         <section className="panel p-6 sm:p-8" aria-labelledby="admin-login-title">
           <div className="flex items-start gap-4">
             <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl border border-[#f1d8a8] bg-[#fff4df] text-[#7c4a06]">
@@ -131,7 +148,7 @@ export default function AdminLoginPage() {
 
           {error && (
             <p
-              className="mt-5 rounded-xl border border-[#fecdd3] bg-[#fff1f2] px-4 py-3 text-sm leading-5 text-[#9f1239]"
+              className="hx-auth-alert mt-5"
               role="alert"
             >
               {error}
@@ -143,7 +160,7 @@ export default function AdminLoginPage() {
               Checking your existing session…
             </p>
           ) : (
-            <form onSubmit={signIn} className="mt-7 space-y-5">
+            <form onSubmit={signIn}             className="mt-7 space-y-5">
               <label
                 htmlFor="operator-name"
                 className="block text-sm font-medium text-[var(--text)]"
@@ -213,7 +230,7 @@ export default function AdminLoginPage() {
               <button
                 type="submit"
                 disabled={submitting || checkingSession}
-                className="flex w-full items-center justify-center gap-2 rounded-xl border border-[#e39a19] bg-[#f0a020] px-4 py-3 text-sm font-semibold text-[#18181b] shadow-[0_8px_20px_-12px_rgba(192,126,16,0.55)] transition hover:border-[#ffb43a] hover:bg-[#ffb43a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#18181b] disabled:cursor-not-allowed disabled:opacity-55"
+                className="btn btn-primary hx-auth-submit"
               >
                 {submitting ? "Signing in…" : "Sign in to HUNTERX"}
                 {!submitting && (
@@ -235,7 +252,7 @@ export default function AdminLoginPage() {
           )}
 
           {showDevelopmentHint && (
-            <p className="mt-5 rounded-xl border border-[#f1d8a8] bg-[#fff8e9] px-4 py-3 text-xs leading-5 text-[#68420b]">
+            <p className="hx-auth-hint mt-5">
               Local demo: if <code className="mono">HUNTERX_ADMIN_PASSWORD</code> is unset,
               the default password is <code className="mono font-semibold">hunterx-admin</code>.
               For a custom value, check your local environment.
@@ -252,9 +269,7 @@ export default function AdminLoginPage() {
           </div>
         </section>
 
-        <p className="mt-4 text-center text-xs text-[var(--muted)]">
-          Admin sessions use an HttpOnly cookie and are never stored in browser storage.
-        </p>
+      </div>
       </div>
     </main>
   );
